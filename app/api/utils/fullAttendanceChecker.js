@@ -1,6 +1,7 @@
 import { getPool } from '../db/db.js';
 import { sendMailNotification } from './mailHelper.js';
 import { getIstTimeInfo, formatIstTime, formatDurationMinutes } from '../../utils/istDate.js';
+import { notifyIncompleteWorkingHours, FULL_DAY_MIN_MINUTES } from './attendanceStatusHelper.js';
 
 /**
  * Checks attendance and dispatches a summary report email (Morning/Afternoon/Evening).
@@ -63,7 +64,7 @@ export async function checkAndSendSummaryReport(connectionOverride = null, perio
 
       // 3. Get today's attendance records with punch in/out and remarks
       const [attRows] = await db.execute(
-        `SELECT employeeId, employeeName, punchInTime, punchOutTime, status, totalWorkMinutes, totalBreakMinutes, netWorkMinutes, remarks 
+        `SELECT employeeId, employeeName, punchInTime, punchOutTime, status, totalWorkMinutes, totalBreakMinutes, netWorkMinutes, remarks, punchSource 
          FROM attendance_records WHERE date = ?`,
         [todayStr]
       );
@@ -74,6 +75,7 @@ export async function checkAndSendSummaryReport(connectionOverride = null, perio
       // 4. Categorize TODAY's employees
       const autoClosedEmps = [];
       const presentEmps = [];
+      const incompleteEmps = [];
       const halfDayEmps = [];
       const missingEmps = [];
       const categorizedEmpIds = new Set();
@@ -98,6 +100,19 @@ export async function checkAndSendSummaryReport(connectionOverride = null, perio
               attStatus: 'Auto Closed (Forgot Punch-Out)',
               remarks: att.remarks || 'Auto punched-out at 09:00 PM'
             });
+          } else if (att.status === 'Incomplete') {
+            incompleteEmps.push({
+              ...emp,
+              name: recordEmpName,
+              punchInTime: att.punchInTime,
+              punchOutTime: att.punchOutTime,
+              netWorkMinutes: att.netWorkMinutes || 0,
+              totalBreakMinutes: att.totalBreakMinutes || 0,
+              totalWorkMinutes: att.totalWorkMinutes || 0,
+              attStatus: att.status,
+              punchSource: att.punchSource,
+              remarks: att.remarks || ''
+            });
           } else if (att.status === 'Half Day') {
             halfDayEmps.push({ 
               ...emp, 
@@ -105,8 +120,10 @@ export async function checkAndSendSummaryReport(connectionOverride = null, perio
               punchInTime: att.punchInTime, 
               punchOutTime: att.punchOutTime, 
               netWorkMinutes: att.netWorkMinutes || 0,
+              totalBreakMinutes: att.totalBreakMinutes || 0,
               totalWorkMinutes: att.totalWorkMinutes || 0,
               attStatus: att.status,
+              punchSource: att.punchSource,
               remarks: att.remarks || ''
             });
           } else {
@@ -122,7 +139,14 @@ export async function checkAndSendSummaryReport(connectionOverride = null, perio
             });
           }
         } else {
-          missingEmps.push({ ...emp, punchInTime: null, punchOutTime: null, attStatus: 'Absent' });
+          missingEmps.push({
+            ...emp,
+            punchInTime: att?.punchInTime || null,
+            punchOutTime: att?.punchOutTime || null,
+            netWorkMinutes: att?.netWorkMinutes || 0,
+            attStatus: att && att.punchInTime ? 'Absent (Missed Punch-Out)' : 'Absent',
+            remarks: att?.remarks || ''
+          });
         }
       });
 
@@ -201,6 +225,8 @@ export async function checkAndSendSummaryReport(connectionOverride = null, perio
         const currentStatus = emp.attStatus;
         if (currentStatus === 'Late') {
           statusBgColor = '#fef9c3'; statusBadgeColor = '#854d0e';
+        } else if (currentStatus === 'Incomplete') {
+          statusBgColor = '#fef3c7'; statusBadgeColor = '#b45309';
         } else if (currentStatus === 'Half Day') {
           statusBgColor = '#ffedd5'; statusBadgeColor = '#9a3412';
         } else if (currentStatus === 'Absent') {
@@ -258,22 +284,32 @@ export async function checkAndSendSummaryReport(connectionOverride = null, perio
         ? generateStandardRows(presentEmps) 
         : '<tr><td colspan="7" style="padding: 10px; text-align: center; color: #64748b;">No employees in this category</td></tr>';
 
+      const incompleteHtml = incompleteEmps.length
+        ? generateStandardRows(incompleteEmps)
+        : '<tr><td colspan="7" style="padding: 10px; text-align: center; color: #64748b;">No employees in this category</td></tr>';
+
       const halfDayHtml = halfDayEmps.length 
         ? generateStandardRows(halfDayEmps) 
         : '<tr><td colspan="7" style="padding: 10px; text-align: center; color: #64748b;">No employees in this category</td></tr>';
 
       const absentHtml = missingEmps.length 
-        ? missingEmps.map(emp => `
+        ? missingEmps.map(emp => {
+            const hasMissedOut = Boolean(emp.punchInTime);
+            const inStr = emp.punchInTime ? formatTimeIST(emp.punchInTime) : '-';
+            const outStr = emp.punchOutTime ? formatTimeIST(emp.punchOutTime) : '-';
+            const durStr = emp.netWorkMinutes ? formatDuration(emp.netWorkMinutes) : '0h 0m';
+            return `
             <tr style="border-bottom: 1px solid #f1f5f9;">
               <td style="padding: 10px; font-weight: bold; color: #1e293b;">${emp.name}</td>
               <td style="padding: 10px; color: #475569;">${emp.role || 'Team Member'}</td>
               <td style="padding: 10px; color: #475569;">${emp.department || 'General'}</td>
-              <td style="padding: 10px; color: #94a3b8;">-</td>
-              <td style="padding: 10px; color: #94a3b8;">-</td>
-              <td style="padding: 10px; color: #94a3b8;">0h 0m</td>
-              <td style="padding: 10px;"><span style="background: #fee2e2; color: #991b1b; padding: 3px 10px; border-radius: 12px; font-size: 11px; font-weight: bold;">Absent</span></td>
+              <td style="padding: 10px; color: ${hasMissedOut ? '#0284c7' : '#94a3b8'}; font-weight: ${hasMissedOut ? '600' : '400'};">${inStr}</td>
+              <td style="padding: 10px; color: ${hasMissedOut ? '#c2410c' : '#94a3b8'}; font-weight: ${hasMissedOut ? '600' : '400'};">${outStr}</td>
+              <td style="padding: 10px; color: #94a3b8;">${durStr}</td>
+              <td style="padding: 10px;"><span style="background: #fee2e2; color: #991b1b; padding: 3px 10px; border-radius: 12px; font-size: 11px; font-weight: bold;">${emp.attStatus || 'Absent'}</span></td>
             </tr>
-          `).join('')
+          `;
+          }).join('')
         : '<tr><td colspan="7" style="padding: 10px; text-align: center; color: #64748b;">No employees in this category</td></tr>';
 
       // 6. Subject Line Generation
@@ -340,6 +376,13 @@ export async function checkAndSendSummaryReport(connectionOverride = null, perio
         }
       }
 
+      if (incompleteEmps.length > 0) {
+        textDetails += `\n=======================================================\n`;
+        textDetails += `⏳ TODAY'S INCOMPLETE WORKING HOURS (< 8h) [${incompleteEmps.length}]\n`;
+        textDetails += `=======================================================\n`;
+        textDetails += incompleteEmps.map((e, idx) => formatEmpText(e, idx, false)).join('\n\n') + '\n';
+      }
+
       if (halfDayEmps.length > 0) {
         textDetails += `\n=======================================================\n`;
         textDetails += `⚠️ TODAY'S HALF DAY EMPLOYEES [${halfDayEmps.length}]\n`;
@@ -351,12 +394,12 @@ export async function checkAndSendSummaryReport(connectionOverride = null, perio
       textDetails += `❌ TODAY'S ABSENT EMPLOYEES [${missingEmps.length}]\n`;
       textDetails += `=======================================================\n`;
       if (missingEmps.length > 0) {
-        textDetails += missingEmps.map((e, idx) => `${idx + 1}. ${e.name} (${[e.role, e.department].filter(Boolean).join(' • ') || 'Team Member'}) - Absent`).join('\n') + '\n';
+        textDetails += missingEmps.map((e, idx) => `${idx + 1}. ${e.name} (${[e.role, e.department].filter(Boolean).join(' • ') || 'Team Member'}) - ${e.attStatus || 'Absent'}${e.punchInTime ? ` (In: ${formatTimeIST(e.punchInTime)}, Out: ${formatTimeIST(e.punchOutTime)})` : ''}`).join('\n') + '\n';
       } else {
         textDetails += `(No employees absent today)\n`;
       }
 
-      const textBody = `${subject}\n\nDate: ${todayStr}\nGenerated Period: ${period}\n\n📊 KPI SUMMARY:\n- Total Team Size: ${activeEmps.length}\n- Present Today: ${presentEmps.length}\n${isMorning ? `- ⚠️ Forgot Out Yesterday (${yesterdayStr}): ${yesterdayAutoClosedEmps.length}\n` : `- ⚠️ Auto-Closed Today (9:00 PM): ${autoClosedEmps.length}\n`}- Half Day Today: ${halfDayEmps.length}\n- Absent Today: ${missingEmps.length}\n${textDetails}\n\nLog in to DeviceDesk Admin Panel for full interactive dashboard and live records.`;
+      const textBody = `${subject}\n\nDate: ${todayStr}\nGenerated Period: ${period}\n\n📊 KPI SUMMARY:\n- Total Team Size: ${activeEmps.length}\n- Present Today: ${presentEmps.length}\n${isMorning ? `- ⚠️ Forgot Out Yesterday (${yesterdayStr}): ${yesterdayAutoClosedEmps.length}\n` : `- ⚠️ Auto-Closed Today (9:00 PM): ${autoClosedEmps.length}\n`}- Incomplete Hours (< 8h): ${incompleteEmps.length}\n- Half Day Today: ${halfDayEmps.length}\n- Absent Today: ${missingEmps.length}\n${textDetails}\n\nLog in to DeviceDesk Admin Panel for full interactive dashboard and live records.`;
 
       // 8. HTML Body Formatting
       const headerColor = isEvening ? '#1e1b4b' : isMorning ? '#0369a1' : '#0284c7';
@@ -472,6 +515,29 @@ export async function checkAndSendSummaryReport(connectionOverride = null, perio
               </table>
             </div>
 
+            <!-- Incomplete Working Hours Employees -->
+            ${incompleteEmps.length > 0 ? `
+            <div style="margin-bottom: 24px;">
+              <h4 style="margin: 0 0 10px 0; color: #b45309; font-size: 15px; border-left: 4px solid #f59e0b; padding-left: 10px;">
+                ⏳ Incomplete Working Hours (< 8h) (${todayStr})
+              </h4>
+              <table style="width: 100%; border-collapse: collapse; font-size: 12px; border: 1px solid #e2e8f0; border-radius: 6px; overflow: hidden;">
+                <thead>
+                  <tr style="background-color: #f1f5f9; text-align: left; color: #475569;">
+                    <th style="padding: 10px; border-bottom: 1px solid #e2e8f0;">Employee</th>
+                    <th style="padding: 10px; border-bottom: 1px solid #e2e8f0;">Role</th>
+                    <th style="padding: 10px; border-bottom: 1px solid #e2e8f0;">Department</th>
+                    <th style="padding: 10px; border-bottom: 1px solid #e2e8f0;">Morning In</th>
+                    <th style="padding: 10px; border-bottom: 1px solid #e2e8f0;">Punch-Out</th>
+                    <th style="padding: 10px; border-bottom: 1px solid #e2e8f0;">Net Work</th>
+                    <th style="padding: 10px; border-bottom: 1px solid #e2e8f0;">Status</th>
+                  </tr>
+                </thead>
+                <tbody>${incompleteHtml}</tbody>
+              </table>
+            </div>
+            ` : ''}
+
             <!-- Half Day Employees -->
             <div style="margin-bottom: 24px;">
               <h4 style="margin: 0 0 10px 0; color: #d97706; font-size: 15px; border-left: 4px solid #f59e0b; padding-left: 10px;">
@@ -550,6 +616,27 @@ export async function checkAndSendSummaryReport(connectionOverride = null, perio
         html: htmlBody
       });
 
+      // Notify individual ESP32 biometric users & HR at Evening EOD if they finished below 8h
+      if (isEvening) {
+        const shortBioEmps = [...incompleteEmps, ...halfDayEmps].filter(
+          (e) => e.punchSource === 'ESP32_BIOMETRIC' && (e.netWorkMinutes || 0) < FULL_DAY_MIN_MINUTES
+        );
+        for (const emp of shortBioEmps) {
+          notifyIncompleteWorkingHours({
+            pool,
+            employeeId: emp.id,
+            employeeName: emp.name,
+            dateStr: todayStr,
+            punchInTime: emp.punchInTime,
+            punchOutTime: emp.punchOutTime,
+            netWorkMinutes: emp.netWorkMinutes || 0,
+            totalBreakMinutes: emp.totalBreakMinutes || 0,
+            status: emp.attStatus,
+            source: 'ESP32 Biometric Terminal'
+          }).catch((e) => console.warn('EOD biometric incomplete alert error:', e));
+        }
+      }
+
       // Mark notification as sent for today and period (Update if forced)
       await db.execute(
         `INSERT INTO full_attendance_notifs (date, sentAt, totalEmployees, recipientCount) 
@@ -568,6 +655,7 @@ export async function checkAndSendSummaryReport(connectionOverride = null, perio
         presentCount: presentEmps.length,
         autoClosedCount: autoClosedEmps.length,
         yesterdayAutoClosedCount: yesterdayAutoClosedEmps.length,
+        incompleteCount: incompleteEmps.length,
         halfDayCount: halfDayEmps.length,
         absentCount: missingEmps.length,
         totalCount: activeEmps.length,

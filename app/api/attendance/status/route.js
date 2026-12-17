@@ -1,12 +1,14 @@
 import { NextResponse } from 'next/server';
 import { getPool } from '../../db/db.js';
-import { formatLocalDate, getMinutesBetween } from '../../utils/istDate.js';
+import { formatLocalDate, getIstTimeInfo, getMinutesBetween } from '../../utils/istDate.js';
+import { notifyMissedPunchOutAbsent } from '../../utils/attendanceStatusHelper.js';
 
-async function autoClosePreviousOpenSessions(pool, employeeId, todayStr) {
+async function autoClosePreviousOpenSessions(pool, employeeId, todayStr, isPast9Pm = false) {
   try {
+    const comparator = isPast9Pm ? '<=' : '<';
     const [openRows] = await pool.query(
       `SELECT * FROM attendance_records 
-       WHERE employeeId = ? AND punchOutTime IS NULL AND date < ? 
+       WHERE employeeId = ? AND punchOutTime IS NULL AND date ${comparator} ? 
        ORDER BY punchInTime ASC`,
       [employeeId, todayStr]
     );
@@ -53,11 +55,11 @@ async function autoClosePreviousOpenSessions(pool, employeeId, todayStr) {
       const netWorkMins = Math.max(0, totalWorkMins - totalBreakMins);
 
       let finalStatus = record.status;
-      if (finalStatus === 'Present' || finalStatus === 'Late') {
-        finalStatus = 'Auto Closed';
+      if (finalStatus === 'Present' || finalStatus === 'Late' || !finalStatus) {
+        finalStatus = 'Absent';
       }
 
-      await pool.query(
+      const [updateRes] = await pool.query(
         `UPDATE attendance_records SET 
           punchOutTime = ?, 
           totalWorkMinutes = ?, 
@@ -65,10 +67,23 @@ async function autoClosePreviousOpenSessions(pool, employeeId, todayStr) {
           netWorkMinutes = ?, 
           status = ?, 
           breakStatus = 'Completed',
-          remarks = COALESCE(CONCAT(remarks, ' | Auto punched-out at 09:00 PM'), 'Auto punched-out at 09:00 PM')
-         WHERE id = ?`,
+          remarks = COALESCE(CONCAT(remarks, ' | Missed Punch-Out by 09:00 PM (Marked Absent)'), 'Missed Punch-Out by 09:00 PM (Marked Absent)')
+         WHERE id = ? AND punchOutTime IS NULL`,
         [autoPunchOutIso, totalWorkMins, totalBreakMins, netWorkMins, finalStatus, record.id]
       );
+
+      if (updateRes?.affectedRows > 0 && finalStatus === 'Absent') {
+        notifyMissedPunchOutAbsent({
+          pool,
+          employeeId: record.employeeId,
+          employeeName: record.employeeName,
+          dateStr: record.date,
+          punchInTime: record.punchInTime,
+          punchOutTime: autoPunchOutIso,
+          netWorkMinutes: netWorkMins,
+          totalBreakMinutes: totalBreakMins
+        }).catch((mailErr) => console.warn('[API /attendance/status] Missed punch-out Absent email error:', mailErr));
+      }
     }
   } catch (err) {
     console.error('Error auto-closing previous open sessions:', err);
@@ -86,10 +101,11 @@ export async function GET(request) {
   const pool = getPool();
   try {
     const now = new Date();
-    const todayStr = formatLocalDate(now);
+    const { dateStr: todayStr, punchHour } = getIstTimeInfo(now);
+    const isPast9Pm = punchHour >= 21;
 
-    // Auto-close any forgotten open sessions from previous days at 11:59:59 PM
-    await autoClosePreviousOpenSessions(pool, employeeId, todayStr);
+    // Auto-close any forgotten open sessions (previous days, or today if >= 9:00 PM IST) and mark Absent
+    await autoClosePreviousOpenSessions(pool, employeeId, todayStr, isPast9Pm);
 
     // Fetch active session for today
     const [rows] = await pool.query(

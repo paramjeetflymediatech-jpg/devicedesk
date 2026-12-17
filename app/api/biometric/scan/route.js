@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getPool } from '../../db/db.js';
 import { authenticateBiometricDevice, getOrCreateTelemetry } from '../telemetry.js';
 import { getIstTimeInfo, parseIstMs, getMinutesBetween, formatDurationMinutes } from '../../utils/istDate.js';
+import { resolvePunchOutStatus } from '../../utils/attendanceStatusHelper.js';
 
 function firstNameOf(fullName) {
   return (fullName || 'Employee').trim().split(/\s+/)[0].slice(0, 14);
@@ -235,7 +236,7 @@ export async function POST(request) {
         INSERT INTO attendance_records (
           id, employeeId, employeeName, date, punchInTime, punchOutTime, status,
           punchSource, deviceInfo, remarks, breakStatus
-        ) VALUES (?, ?, ?, ?, ?, NULL, ?, 'ESP32_BIOMETRIC', ?, ?, 'Completed')
+        ) VALUES (?, ?, ?, ?, ?, NULL, ?, 'ESP32_BIOMETRIC', ?, ?, 'None')
       `, [
         attRecordId,
         employeeId,
@@ -380,14 +381,7 @@ export async function POST(request) {
     const totalOutsideBreakMinutes = Math.max(0, grossShiftMinutes - cumulativeInsideMinutes);
 
     if (targetRecord) {
-      let finalStatus = targetRecord.status;
-      if (cumulativeInsideMinutes < 240) {
-        finalStatus = 'Half Day';
-      } else if (cumulativeInsideMinutes >= 540) {
-        finalStatus = 'Overtime';
-      } else {
-        finalStatus = 'Completed';
-      }
+      const finalStatus = resolvePunchOutStatus(cumulativeInsideMinutes);
 
       await pool.execute(`
         UPDATE attendance_records

@@ -129,6 +129,7 @@ export async function GET(request) {
     let presentCount = 0;
     let lateCount = 0;
     let halfDayCount = 0;
+    let incompleteCount = 0;
     let absentCount = 0;
     let autoClosedCount = 0;
 
@@ -137,14 +138,14 @@ export async function GET(request) {
       const st = (r.status || '').toLowerCase().trim();
       const rem = (r.remarks || '').toLowerCase();
 
-      const isAutoClosed = st === 'auto closed' || rem.includes('auto punched-out') || rem.includes('auto closed');
+      const isAutoClosed = (st === 'auto closed' || rem.includes('auto punched-out') || rem.includes('auto closed')) && st !== 'absent';
       if (isAutoClosed) {
         autoClosedCount++;
       }
 
-      let isLate = st.includes('late') || rem.includes('late');
+      let isLate = st !== 'absent' && (st.includes('late') || rem.includes('late'));
 
-      if (!isLate && r.punchInTime) {
+      if (st !== 'absent' && !isLate && r.punchInTime) {
         try {
           if (getIstTimeInfo(r.punchInTime).isLate) {
             isLate = true;
@@ -152,15 +153,17 @@ export async function GET(request) {
         } catch (e) {}
       }
 
-      if (isLate) {
+      if (st === 'absent') {
+        absentCount++;
+      } else if (isLate) {
         lateCount++;
         presentCount++;
       } else if (st === 'present' || st === 'completed' || st === 'overtime' || st === 'active' || isAutoClosed) {
         presentCount++;
       } else if (st.includes('half')) {
         halfDayCount++;
-      } else if (st === 'absent') {
-        absentCount++;
+      } else if (st === 'incomplete') {
+        incompleteCount++;
       }
     });
 
@@ -181,6 +184,7 @@ export async function GET(request) {
         presentCount,
         lateCount,
         halfDayCount,
+        incompleteCount,
         absentCount,
         autoClosedCount,
         totalWorkHours,

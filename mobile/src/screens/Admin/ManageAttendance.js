@@ -398,6 +398,8 @@ export default function ManageAttendance({ currentUser, onBack }) {
           if (!isLate) return false;
         } else if (statusFilter === 'Half Day') {
           if (!st.includes('half')) return false;
+        } else if (statusFilter === 'Incomplete') {
+          if (st !== 'incomplete') return false;
         } else if (statusFilter === 'Absent') {
           if (!st.includes('absent')) return false;
         } else if (statusFilter === 'Present') {
@@ -595,7 +597,7 @@ export default function ManageAttendance({ currentUser, onBack }) {
 
       {/* Status Filter Chips */}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.statusChipsScroll}>
-        {['ALL', 'Present', 'Late', 'Half Day', 'Absent', 'Leave'].map((st) => (
+        {['ALL', 'Present', 'Late', 'Half Day', 'Incomplete', 'Absent', 'Leave'].map((st) => (
           <TouchableOpacity
             key={st}
             style={[styles.statusChip, statusFilter === st && styles.statusChipActive]}

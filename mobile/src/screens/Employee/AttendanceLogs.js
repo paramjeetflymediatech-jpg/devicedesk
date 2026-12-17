@@ -58,7 +58,7 @@ export default function AttendanceLogs({ user }) {
   const [showCalendarModal, setShowCalendarModal] = useState(false);
   const [visibleLimit, setVisibleLimit] = useState(25);
 
-  const statuses = ['ALL', 'Present', 'Absent', 'Late', 'Half Day', 'Completed', 'Overtime', 'Auto Closed'];
+  const statuses = ['ALL', 'Present', 'Absent', 'Late', 'Half Day', 'Incomplete', 'Completed', 'Overtime', 'Auto Closed'];
 
   const getLogs = async () => {
     setLoading(true);
@@ -120,6 +120,7 @@ export default function AttendanceLogs({ user }) {
   const getStatusColor = (status) => {
     switch (status) {
       case 'Late':
+      case 'Incomplete':
         return { bg: '#fffbeb', text: '#d97706', border: '#fde68a' };
       case 'Half Day':
       case 'Absent':

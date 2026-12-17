@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getPool } from '../../db/db.js';
 import { getIstTimeInfo, formatLocalDate, getMinutesBetween } from '../../utils/istDate.js';
+import { notifyMissedPunchOutAbsent } from '../../utils/attendanceStatusHelper.js';
 
 export async function POST(req) {
   try {
@@ -17,7 +18,7 @@ export async function POST(req) {
     try {
       await connection.beginTransaction();
 
-      const { dateStr, timeIso } = getIstTimeInfo();
+      const { zonedDateTime, dateStr, timeIso } = getIstTimeInfo();
       const nowIso = timeIso;
       const todayStr = dateStr;
 
@@ -30,6 +31,7 @@ export async function POST(req) {
       );
 
       let closedCount = 0;
+      const missedAbsentAlerts = [];
 
       for (const record of openRows) {
         // If it's a previous day, auto close at 09:00 PM IST of that day. 
@@ -76,13 +78,13 @@ export async function POST(req) {
         const netWorkMins = Math.max(0, totalWorkMins - totalBreakMins);
 
         let finalStatus = record.status;
-        if (finalStatus === 'Present' || finalStatus === 'Late') {
-          finalStatus = 'Auto Closed';
+        if (finalStatus === 'Present' || finalStatus === 'Late' || !finalStatus) {
+          finalStatus = 'Absent';
         }
 
-        const remarksSuffix = ' | Auto punched-out at 09:00 PM';
+        const remarksSuffix = ' | Missed Punch-Out by 09:00 PM (Marked Absent)';
 
-        await connection.execute(
+        const [updateRes] = await connection.execute(
           `UPDATE attendance_records SET 
             punchOutTime = ?, 
             totalWorkMinutes = ?, 
@@ -91,9 +93,21 @@ export async function POST(req) {
             status = ?, 
             breakStatus = 'Completed',
             remarks = COALESCE(CONCAT(remarks, ?), ?)
-           WHERE id = ?`,
+           WHERE id = ? AND punchOutTime IS NULL`,
           [autoPunchOutIso, totalWorkMins, totalBreakMins, netWorkMins, finalStatus, remarksSuffix, remarksSuffix.substring(3), record.id]
         );
+
+        if (updateRes?.affectedRows > 0 && finalStatus === 'Absent') {
+          missedAbsentAlerts.push({
+            employeeId: record.employeeId,
+            employeeName: record.employeeName,
+            dateStr: record.date,
+            punchInTime: record.punchInTime,
+            punchOutTime: autoPunchOutIso,
+            netWorkMinutes: netWorkMins,
+            totalBreakMinutes: totalBreakMins
+          });
+        }
 
         closedCount++;
       }
@@ -101,12 +115,17 @@ export async function POST(req) {
       await connection.commit();
       console.log(`[API /attendance/auto-close] Successfully auto-closed ${closedCount} orphaned sessions.`);
 
+      for (const alertData of missedAbsentAlerts) {
+        notifyMissedPunchOutAbsent({ pool, ...alertData }).catch((mailErr) =>
+          console.warn('[API /attendance/auto-close] Missed punch-out Absent email error:', mailErr)
+        );
+      }
+
       // Additionally, generate 'Absent' records for employees who never punched in today
       try {
         await connection.beginTransaction();
-        const dayOfWeek = now.getDay();
-        // Skip Sundays
-        if (dayOfWeek !== 0) {
+        // Skip Sundays (ISO dayOfWeek === 7)
+        if (zonedDateTime.dayOfWeek !== 7) {
           const [employees] = await connection.execute(
             `SELECT id, name FROM employees WHERE (status IS NULL OR status != 'Paused') AND LOWER(role) NOT IN ('admin', 'superadmin', 'management', 'client', 'candidate', 'dns manager') AND LOWER(COALESCE(department, '')) NOT IN ('dns manager')`
           );
@@ -121,7 +140,7 @@ export async function POST(req) {
           for (const emp of employees) {
             if (!presentIds.has(emp.id)) {
               const recordId = `absent_${emp.id}_${todayStr}`;
-              const absentPunchOut = `${todayStr}T23:59:59.000Z`;
+              const absentPunchOut = `${todayStr}T21:00:00+05:30`;
               await connection.execute(
                 `INSERT IGNORE INTO attendance_records 
                  (id, employeeId, employeeName, date, punchInTime, punchOutTime, status, totalWorkMinutes, totalBreakMinutes, netWorkMinutes, remarks)

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getPool } from '../../db/db.js';
 import { getIstTimeInfo, getMinutesBetween } from '../../utils/istDate.js';
+import { FULL_DAY_MIN_MINUTES, resolvePunchOutStatus, notifyIncompleteWorkingHours } from '../../utils/attendanceStatusHelper.js';
 
 export async function POST(request) {
   let body;
@@ -94,14 +95,7 @@ export async function POST(request) {
         const totalWorkMins = getMinutesBetween(record.punchInTime, punchIso);
         const netWorkMins = Math.max(0, totalWorkMins - (record.totalBreakMinutes || 0));
 
-        let finalStatus = record.status;
-        if (netWorkMins < 240) {
-          finalStatus = 'Half Day';
-        } else if (netWorkMins >= 540) {
-          finalStatus = 'Overtime';
-        } else {
-          finalStatus = 'Completed';
-        }
+        const finalStatus = resolvePunchOutStatus(netWorkMins);
 
         await connection.execute(
           `UPDATE attendance_records SET 
@@ -112,6 +106,25 @@ export async function POST(request) {
            WHERE id = ?`,
           [punchIso, totalWorkMins, netWorkMins, finalStatus, record.id]
         );
+
+        await connection.commit();
+        processedCount++;
+
+        if (netWorkMins < FULL_DAY_MIN_MINUTES) {
+          notifyIncompleteWorkingHours({
+            pool,
+            employeeId: employee.id,
+            employeeName: employee.name,
+            dateStr: todayStr,
+            punchInTime: record.punchInTime,
+            punchOutTime: punchIso,
+            netWorkMinutes: netWorkMins,
+            totalBreakMinutes: record.totalBreakMinutes || 0,
+            status: finalStatus,
+            source: 'Physical Biometric Machine'
+          }).catch((mailErr) => console.warn('Incomplete hours mail error on biometric:', mailErr));
+        }
+        continue;
       }
 
       await connection.commit();

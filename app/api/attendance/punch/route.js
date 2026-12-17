@@ -4,6 +4,7 @@ import { checkAuth } from '../../utils/storageManager.js';
 import { logSecurityEvent } from '../../utils/securityLogger.js';
 import { getIstTimeInfo, formatLocalDate, getMinutesBetween } from '../../utils/istDate.js';
 import { isIosDisabled, isIosRequest, getIosMaintenanceMessage } from '../../../utils/iosBlocker.js';
+import { FULL_DAY_MIN_MINUTES, resolvePunchOutStatus, notifyIncompleteWorkingHours, notifyMissedPunchOutAbsent } from '../../utils/attendanceStatusHelper.js';
 
 // In-memory concurrency locks per employee ID to block double-clicks & duplicate browser tab hits
 const activeLocks = new Set();
@@ -26,6 +27,7 @@ function getHaversineDistance(lat1, lon1, lat2, lon2) {
 }
 
 async function autoClosePreviousOpenSessions(connection, employeeId, todayStr) {
+  const missedAbsentAlerts = [];
   try {
     const [openRows] = await connection.execute(
       `SELECT * FROM attendance_records 
@@ -77,11 +79,11 @@ async function autoClosePreviousOpenSessions(connection, employeeId, todayStr) {
       const netWorkMins = Math.max(0, totalWorkMins - totalBreakMins);
 
       let finalStatus = record.status;
-      if (finalStatus === 'Present' || finalStatus === 'Late') {
-        finalStatus = 'Auto Closed';
+      if (finalStatus === 'Present' || finalStatus === 'Late' || !finalStatus) {
+        finalStatus = 'Absent';
       }
 
-      await connection.execute(
+      const [updateRes] = await connection.execute(
         `UPDATE attendance_records SET 
           punchOutTime = ?, 
           totalWorkMinutes = ?, 
@@ -89,13 +91,34 @@ async function autoClosePreviousOpenSessions(connection, employeeId, todayStr) {
           netWorkMinutes = ?, 
           status = ?, 
           breakStatus = 'Completed',
-          remarks = COALESCE(CONCAT(remarks, ' | Auto punched-out at 09:00 PM'), 'Auto punched-out at 09:00 PM')
-         WHERE id = ?`,
+          remarks = COALESCE(CONCAT(remarks, ' | Missed Punch-Out by 09:00 PM (Marked Absent)'), 'Missed Punch-Out by 09:00 PM (Marked Absent)')
+         WHERE id = ? AND punchOutTime IS NULL`,
         [autoPunchOutIso, totalWorkMins, totalBreakMins, netWorkMins, finalStatus, record.id]
       );
+
+      if (updateRes?.affectedRows > 0 && finalStatus === 'Absent') {
+        missedAbsentAlerts.push({
+          employeeId: record.employeeId,
+          employeeName: record.employeeName,
+          dateStr: record.date,
+          punchInTime: record.punchInTime,
+          punchOutTime: autoPunchOutIso,
+          netWorkMinutes: netWorkMins,
+          totalBreakMinutes: totalBreakMins
+        });
+      }
     }
   } catch (err) {
     console.error('Error auto closing previous sessions during punch:', err);
+  }
+  return missedAbsentAlerts;
+}
+
+function dispatchMissedAbsentAlerts(pool, alerts) {
+  for (const alertData of alerts || []) {
+    notifyMissedPunchOutAbsent({ pool, ...alertData }).catch((mailErr) =>
+      console.warn('[API /attendance/punch] Missed punch-out Absent email error:', mailErr)
+    );
   }
 }
 
@@ -203,7 +226,7 @@ export async function POST(request) {
     const deviceInfo = request.headers.get('user-agent') || 'Unknown Browser';
 
     // Auto-close any forgotten open sessions from previous days before processing punch actions
-    await autoClosePreviousOpenSessions(connection, employeeId, todayStr);
+    const missedAbsentAlerts = await autoClosePreviousOpenSessions(connection, employeeId, todayStr);
 
     // 1. Fetch any open or today's attendance record
     const [existingRows] = await connection.execute(
@@ -253,6 +276,7 @@ export async function POST(request) {
       );
 
       await connection.commit();
+      dispatchMissedAbsentAlerts(pool, missedAbsentAlerts);
 
       try {
         const browserUser = await checkAuth(request);
@@ -314,6 +338,7 @@ export async function POST(request) {
       );
 
       await connection.commit();
+      dispatchMissedAbsentAlerts(pool, missedAbsentAlerts);
       return NextResponse.json({
         success: true,
         message: `Started ${selectedType}!`,
@@ -337,6 +362,7 @@ export async function POST(request) {
       if (breakRows.length === 0) {
         await connection.execute(`UPDATE attendance_records SET breakStatus = 'None' WHERE id = ?`, [activeRecord.id]);
         await connection.commit();
+        dispatchMissedAbsentAlerts(pool, missedAbsentAlerts);
         return NextResponse.json({ success: true, message: 'Break status updated.' });
       }
 
@@ -361,6 +387,7 @@ export async function POST(request) {
       );
 
       await connection.commit();
+      dispatchMissedAbsentAlerts(pool, missedAbsentAlerts);
       return NextResponse.json({
         success: true,
         message: `Ended break (${durationMins} mins)!`,
@@ -400,18 +427,8 @@ export async function POST(request) {
       const netWorkMins = Math.max(0, totalWorkMins - finalBreakMins);
 
       // Determine final status based on net work time
-      // Shift: 09:30 AM – 06:30 PM (9h). Overtime = > 9h net (> 540 min)
-      let finalStatus = activeRecord.status;
-      if (netWorkMins < 240) {
-        // Less than 4 hours → Half Day
-        finalStatus = 'Half Day';
-      } else if (netWorkMins >= 540) {
-        // 9+ hours → Overtime (shift end 06:30 PM)
-        finalStatus = 'Overtime';
-      } else {
-        // 4h–8h 59m → Completed
-        finalStatus = 'Completed';
-      }
+      // < 4h -> Half Day | 4h - 7h 59m -> Incomplete | 8h - 8h 59m -> Completed | >= 9h -> Overtime
+      const finalStatus = resolvePunchOutStatus(netWorkMins);
 
       await connection.execute(
         `UPDATE attendance_records SET 
@@ -437,6 +454,22 @@ export async function POST(request) {
       );
 
       await connection.commit();
+      dispatchMissedAbsentAlerts(pool, missedAbsentAlerts);
+
+      if (netWorkMins < FULL_DAY_MIN_MINUTES) {
+        notifyIncompleteWorkingHours({
+          pool,
+          employeeId,
+          employeeName: employeeName || activeRecord.employeeName,
+          dateStr: activeRecord.date || todayStr,
+          punchInTime: activeRecord.punchInTime,
+          punchOutTime: nowIso,
+          netWorkMinutes: netWorkMins,
+          totalBreakMinutes: finalBreakMins,
+          status: finalStatus,
+          source: 'Web / Mobile Portal'
+        }).catch((mailErr) => console.warn('Incomplete hours mail error:', mailErr));
+      }
 
       try {
         const browserUser = await checkAuth(request);

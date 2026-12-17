@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getPool } from '../../db/db.js';
 import { getClientIp, isAllowedOfficeIp, verifyKioskToken } from '../../utils/kioskSecurity.js';
 import { getIstTimeInfo, parseIstMs, getMinutesBetween } from '../../utils/istDate.js';
+import { FULL_DAY_MIN_MINUTES, resolvePunchOutStatus, notifyIncompleteWorkingHours } from '../../utils/attendanceStatusHelper.js';
 
 export async function POST(request) {
   // 1. Office IP Verification (if configured)
@@ -214,14 +215,7 @@ export async function POST(request) {
     const totalWorkMins = getMinutesBetween(activeRecord.punchInTime, nowIso);
     const netWorkMins = Math.max(0, totalWorkMins - finalBreakMins);
 
-    let finalStatus = activeRecord.status;
-    if (netWorkMins < 240) {
-      finalStatus = 'Half Day';
-    } else if (netWorkMins >= 540) {
-      finalStatus = 'Overtime';
-    } else {
-      finalStatus = 'Completed';
-    }
+    const finalStatus = resolvePunchOutStatus(netWorkMins);
 
     const hours = Math.floor(netWorkMins / 60);
     const mins = netWorkMins % 60;
@@ -240,6 +234,21 @@ export async function POST(request) {
     );
 
     await connection.commit();
+
+    if (netWorkMins < FULL_DAY_MIN_MINUTES) {
+      notifyIncompleteWorkingHours({
+        pool,
+        employeeId: employee.id,
+        employeeName: employee.name,
+        dateStr: activeRecord.date || todayStr,
+        punchInTime: activeRecord.punchInTime,
+        punchOutTime: nowIso,
+        netWorkMinutes: netWorkMins,
+        totalBreakMinutes: finalBreakMins,
+        status: finalStatus,
+        source: `Kiosk / ID Card Scanner (${source})`
+      }).catch((mailErr) => console.warn('Incomplete hours mail error on scan:', mailErr));
+    }
 
     return NextResponse.json({
       success: true,

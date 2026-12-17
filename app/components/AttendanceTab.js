@@ -294,14 +294,14 @@ export default function AttendanceTab({ user, mode }) {
       const st = (r.status || '').toLowerCase().trim();
       const rem = (r.remarks || '').toLowerCase();
 
-      const isAutoClosed = st === 'auto closed' || rem.includes('auto punched-out') || rem.includes('auto closed');
+      const isAutoClosed = (st === 'auto closed' || rem.includes('auto punched-out') || rem.includes('auto closed')) && st !== 'absent';
       if (isAutoClosed) {
         autoClosedCount++;
       }
 
-      let isLate = st.includes('late') || rem.includes('late');
+      let isLate = st !== 'absent' && (st.includes('late') || rem.includes('late'));
 
-      if (!isLate && r.punchInTime) {
+      if (st !== 'absent' && !isLate && r.punchInTime) {
         try {
           if (getIstTimeInfo(r.punchInTime).isLate) {
             isLate = true;
@@ -309,15 +309,15 @@ export default function AttendanceTab({ user, mode }) {
         } catch (e) {}
       }
 
-      if (isLate) {
+      if (st === 'absent') {
+        absentCount++;
+      } else if (isLate) {
         lateCount++;
         presentCount++;
       } else if (st === 'present' || st === 'completed' || st === 'overtime' || st === 'active' || isAutoClosed) {
         presentCount++;
       } else if (st.includes('half')) {
         halfDayCount++;
-      } else if (st === 'absent') {
-        absentCount++;
       }
     });
 
@@ -351,10 +351,10 @@ export default function AttendanceTab({ user, mode }) {
     if (statusFilter && statusFilter !== "ALL") {
       const st = (r.status || "").toLowerCase().trim();
       const rem = (r.remarks || "").toLowerCase();
-      const isAutoClosed = st === 'auto closed' || rem.includes('auto punched-out') || rem.includes('auto closed');
-      let isLate = st.includes('late') || rem.includes('late');
+      const isAutoClosed = (st === 'auto closed' || rem.includes('auto punched-out') || rem.includes('auto closed')) && st !== 'absent';
+      let isLate = st !== 'absent' && (st.includes('late') || rem.includes('late'));
       
-      if (!isLate && r.punchInTime) {
+      if (st !== 'absent' && !isLate && r.punchInTime) {
         try {
           if (getIstTimeInfo(r.punchInTime).isLate) {
             isLate = true;
@@ -362,13 +362,15 @@ export default function AttendanceTab({ user, mode }) {
         } catch(e) {}
       }
 
-      const isPresent = isLate || st === 'present' || st === 'completed' || st === 'overtime' || st === 'active' || isAutoClosed;
+      const isPresent = st !== 'absent' && (isLate || st === 'present' || st === 'completed' || st === 'overtime' || st === 'active' || isAutoClosed);
       const isHalfDay = st.includes('half');
+      const isIncomplete = st === 'incomplete';
       
       const sf = statusFilter.toLowerCase();
       if (sf === "present" && !isPresent) return false;
       if (sf === "late" && !isLate) return false;
       if (sf === "half day" && !isHalfDay) return false;
+      if (sf === "incomplete" && !isIncomplete) return false;
       if (sf === "completed" && st !== 'completed') return false;
       if (sf === "overtime" && st !== 'overtime') return false;
       if (sf === "auto closed" && !isAutoClosed) return false;
@@ -1063,6 +1065,7 @@ export default function AttendanceTab({ user, mode }) {
                 <option value="Absent">Absent</option>
                 <option value="Late">Late</option>
                 <option value="Half Day">Half Day</option>
+                <option value="Incomplete">Incomplete</option>
                 <option value="Completed">Completed</option>
                 <option value="Overtime">Overtime</option>
                 <option value="Auto Closed">Auto Closed</option>
@@ -1329,15 +1332,15 @@ export default function AttendanceTab({ user, mode }) {
                               fontSize: "0.75rem",
                               fontWeight: "700",
                               background: 
-                                r.status === "Late" ? "rgba(245, 158, 11, 0.15)" :
+                                r.status === "Late" || r.status === "Incomplete" ? "rgba(245, 158, 11, 0.15)" :
                                 (r.status === "Half Day" || r.status === "Absent") ? "rgba(239, 68, 68, 0.15)" :
                                 r.status === "Overtime" ? "rgba(139, 92, 246, 0.15)" : "rgba(16, 185, 129, 0.15)",
                               color:
-                                r.status === "Late" ? "#f59e0b" :
+                                r.status === "Late" || r.status === "Incomplete" ? "#f59e0b" :
                                 (r.status === "Half Day" || r.status === "Absent") ? "var(--status-critical)" :
                                 r.status === "Overtime" ? "var(--accent-purple)" : "var(--status-resolved)",
                               border:
-                                r.status === "Late" ? "1px solid rgba(245, 158, 11, 0.3)" :
+                                r.status === "Late" || r.status === "Incomplete" ? "1px solid rgba(245, 158, 11, 0.3)" :
                                 (r.status === "Half Day" || r.status === "Absent") ? "1px solid rgba(239, 68, 68, 0.3)" :
                                 r.status === "Overtime" ? "1px solid rgba(139, 92, 246, 0.3)" : "1px solid rgba(16, 185, 129, 0.3)"
                             }}
@@ -1637,6 +1640,7 @@ export default function AttendanceTab({ user, mode }) {
                     <option value="Absent">Absent</option>
                     <option value="Late">Late</option>
                     <option value="Half Day">Half Day</option>
+                    <option value="Incomplete">Incomplete</option>
                     <option value="Completed">Completed</option>
                     <option value="Overtime">Overtime</option>
                   </select>
