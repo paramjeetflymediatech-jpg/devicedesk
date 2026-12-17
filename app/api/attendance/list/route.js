@@ -268,7 +268,11 @@ export async function GET(request) {
             r.netWorkMinutes = netMins;
           }
         }
-        r.status = resolvePunchOutStatus(netMins, { isHalfDayArrival });
+        let isEarlyHalfDayPunchOut = false;
+        try {
+          isEarlyHalfDayPunchOut = Boolean(getIstTimeInfo(r.punchOutTime)?.isEarlyHalfDayPunchOut);
+        } catch (e) {}
+        r.status = resolvePunchOutStatus(netMins, { isHalfDayArrival, isEarlyHalfDayPunchOut });
       }
 
       totalNetMinutes += (r.netWorkMinutes || 0);

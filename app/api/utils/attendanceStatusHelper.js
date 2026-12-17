@@ -19,12 +19,12 @@ export function resolvePunchInStatus({ isLate, isHalfDayArrival }) {
 
 /**
  * Resolves the final attendance status upon punch-out based on exact net working minutes:
- * - If employee punched in after 01:30 PM IST (isHalfDayArrival):
+ * - If employee punched in after 01:30 PM IST (isHalfDayArrival) OR punched out before 02:00 PM IST (isEarlyHalfDayPunchOut):
  *   - < 240 mins (< 4h): 'Short Hours'
  *   - >= 240 mins (4h - 8h 59m): 'Half Day'
  *   - === 540 mins (= 9h 00m): 'Completed'
  *   - > 540 mins (> 9h 00m): 'Overtime'
- * - Standard morning/midday punch-in:
+ * - Standard shift (arrival <= 01:30 PM & punch-out >= 02:00 PM):
  *   - < 240 mins (< 4h): 'Short Hours'
  *   - === 240 mins (= 4h 00m): 'Half Day'
  *   - 241..539 mins (4h 01m - 8h 59m): 'Incomplete'
@@ -34,6 +34,7 @@ export function resolvePunchInStatus({ isLate, isHalfDayArrival }) {
 export function resolvePunchOutStatus(netWorkMinutes, options = {}) {
   const mins = Math.max(0, Number(netWorkMinutes) || 0);
   const isHalfDayArrival = Boolean(options?.isHalfDayArrival);
+  const isEarlyHalfDayPunchOut = Boolean(options?.isEarlyHalfDayPunchOut);
 
   if (mins < HALF_DAY_MINUTES) {
     return 'Short Hours';
@@ -42,7 +43,7 @@ export function resolvePunchOutStatus(netWorkMinutes, options = {}) {
     return 'Half Day';
   }
   if (mins < FULL_DAY_MIN_MINUTES) {
-    return isHalfDayArrival ? 'Half Day' : 'Incomplete';
+    return (isHalfDayArrival || isEarlyHalfDayPunchOut) ? 'Half Day' : 'Incomplete';
   }
   if (mins === FULL_DAY_MIN_MINUTES) {
     return 'Completed';

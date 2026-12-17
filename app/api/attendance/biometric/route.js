@@ -96,7 +96,10 @@ export async function POST(request) {
         const netWorkMins = Math.max(0, totalWorkMins - (record.totalBreakMinutes || 0));
         const { isHalfDayArrival } = record.punchInTime ? getIstTimeInfo(record.punchInTime) : { isHalfDayArrival: false };
 
-        const finalStatus = resolvePunchOutStatus(netWorkMins, { isHalfDayArrival });
+        const finalStatus = resolvePunchOutStatus(netWorkMins, {
+          isHalfDayArrival,
+          isEarlyHalfDayPunchOut: timeInfo.isEarlyHalfDayPunchOut
+        });
 
         await connection.execute(
           `UPDATE attendance_records SET 

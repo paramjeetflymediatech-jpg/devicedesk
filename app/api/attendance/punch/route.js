@@ -217,7 +217,7 @@ export async function POST(request) {
     connection = await pool.getConnection();
     await connection.beginTransaction();
 
-    const { dateStr, timeIso, isLate: punchInIsLate, isHalfDayArrival: punchInIsHalfDay } = getIstTimeInfo();
+    const { dateStr, timeIso, isLate: punchInIsLate, isHalfDayArrival: punchInIsHalfDay, isEarlyHalfDayPunchOut } = getIstTimeInfo();
     const nowIso = timeIso;
     const todayStr = dateStr;
 
@@ -426,8 +426,8 @@ export async function POST(request) {
       const netWorkMins = Math.max(0, totalWorkMins - finalBreakMins);
       const { isHalfDayArrival } = activeRecord.punchInTime ? getIstTimeInfo(activeRecord.punchInTime) : { isHalfDayArrival: false };
 
-      // Determine final status based on net work time & afternoon half-day arrival
-      const finalStatus = resolvePunchOutStatus(netWorkMins, { isHalfDayArrival });
+      // Determine final status based on net work time, afternoon half-day arrival, and before-2PM punch-out
+      const finalStatus = resolvePunchOutStatus(netWorkMins, { isHalfDayArrival, isEarlyHalfDayPunchOut });
 
       await connection.execute(
         `UPDATE attendance_records SET 

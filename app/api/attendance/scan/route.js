@@ -93,7 +93,7 @@ export async function POST(request) {
       }, { status: 403 });
     }
 
-    const { dateStr, timeFormatted, timeIso, isLate: punchInIsLate, isHalfDayArrival: punchInIsHalfDay, epochMs: nowMs } = getIstTimeInfo();
+    const { dateStr, timeFormatted, timeIso, isLate: punchInIsLate, isHalfDayArrival: punchInIsHalfDay, isEarlyHalfDayPunchOut, epochMs: nowMs } = getIstTimeInfo();
     const nowIso = timeIso;
     const todayStr = dateStr;
 
@@ -215,7 +215,7 @@ export async function POST(request) {
     const netWorkMins = Math.max(0, totalWorkMins - finalBreakMins);
     const { isHalfDayArrival } = activeRecord.punchInTime ? getIstTimeInfo(activeRecord.punchInTime) : { isHalfDayArrival: false };
 
-    const finalStatus = resolvePunchOutStatus(netWorkMins, { isHalfDayArrival });
+    const finalStatus = resolvePunchOutStatus(netWorkMins, { isHalfDayArrival, isEarlyHalfDayPunchOut });
 
     const hours = Math.floor(netWorkMins / 60);
     const mins = netWorkMins % 60;

@@ -85,6 +85,7 @@ export async function POST(request) {
     mysqlIstDateTime,
     isLate,
     isHalfDayArrival,
+    isEarlyHalfDayPunchOut,
     epochMs: nowMs
   } = getIstTimeInfo();
 
@@ -476,7 +477,10 @@ export async function POST(request) {
       const { isHalfDayArrival: initialHalfDay } = targetRecord.punchInTime
         ? getIstTimeInfo(targetRecord.punchInTime)
         : { isHalfDayArrival: false };
-      const finalStatus = resolvePunchOutStatus(cumulativeInsideMinutes, { isHalfDayArrival: initialHalfDay });
+      const finalStatus = resolvePunchOutStatus(cumulativeInsideMinutes, {
+        isHalfDayArrival: initialHalfDay,
+        isEarlyHalfDayPunchOut
+      });
 
       await pool.execute(`
         UPDATE attendance_records
