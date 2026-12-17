@@ -206,7 +206,7 @@ export default function AttendanceTab({ user, mode }) {
       r.date,
       r.punchInTime ? formatIstTime(r.punchInTime) : '',
       r.punchOutTime ? formatIstTime(r.punchOutTime) : '',
-      r.status,
+      r.isLate && r.status !== 'Late' ? `"${r.status} (Late)"` : r.status,
       r.totalWorkMinutes,
       r.totalBreakMinutes,
       r.netWorkMinutes,
@@ -299,9 +299,9 @@ export default function AttendanceTab({ user, mode }) {
         autoClosedCount++;
       }
 
-      let isLate = st !== 'absent' && (st.includes('late') || rem.includes('late'));
+      let isLate = st !== 'absent' && !st.includes('leave') && (Boolean(r.isLate) || st.includes('late') || rem.includes('late'));
 
-      if (st !== 'absent' && !isLate && r.punchInTime) {
+      if (st !== 'absent' && !st.includes('leave') && !isLate && r.punchInTime) {
         try {
           if (getIstTimeInfo(r.punchInTime).isLate) {
             isLate = true;
@@ -352,9 +352,9 @@ export default function AttendanceTab({ user, mode }) {
       const st = (r.status || "").toLowerCase().trim();
       const rem = (r.remarks || "").toLowerCase();
       const isAutoClosed = (st === 'auto closed' || rem.includes('auto punched-out') || rem.includes('auto closed')) && st !== 'absent';
-      let isLate = st !== 'absent' && (st.includes('late') || rem.includes('late'));
+      let isLate = st !== 'absent' && !st.includes('leave') && (Boolean(r.isLate) || st.includes('late') || rem.includes('late'));
       
-      if (st !== 'absent' && !isLate && r.punchInTime) {
+      if (st !== 'absent' && !st.includes('leave') && !isLate && r.punchInTime) {
         try {
           if (getIstTimeInfo(r.punchInTime).isLate) {
             isLate = true;
@@ -364,11 +364,13 @@ export default function AttendanceTab({ user, mode }) {
 
       const isPresent = st !== 'absent' && (isLate || st === 'present' || st === 'completed' || st === 'overtime' || st === 'active' || isAutoClosed);
       const isHalfDay = st.includes('half');
+      const isShortHours = st === 'short hours';
       const isIncomplete = st === 'incomplete';
       
       const sf = statusFilter.toLowerCase();
       if (sf === "present" && !isPresent) return false;
       if (sf === "late" && !isLate) return false;
+      if (sf === "short hours" && !isShortHours) return false;
       if (sf === "half day" && !isHalfDay) return false;
       if (sf === "incomplete" && !isIncomplete) return false;
       if (sf === "completed" && st !== 'completed') return false;
@@ -1064,6 +1066,7 @@ export default function AttendanceTab({ user, mode }) {
                 <option value="Present">Present</option>
                 <option value="Absent">Absent</option>
                 <option value="Late">Late</option>
+                <option value="Short Hours">Short Hours</option>
                 <option value="Half Day">Half Day</option>
                 <option value="Incomplete">Incomplete</option>
                 <option value="Completed">Completed</option>
@@ -1301,59 +1304,90 @@ export default function AttendanceTab({ user, mode }) {
                           </a>
                         )}
                       </td>
-                      <td style={{ padding: "14px 16px" }}>
-                        {isAutoClosedRow ? (
-                          <>
+                    <td style={{ padding: "14px 16px" }}>
+                      {(() => {
+                        const rowSt = (r.status || "").toLowerCase().trim();
+                        const rowRem = (r.remarks || "").toLowerCase();
+                        let rowIsLate = rowSt !== "absent" && !rowSt.includes("leave") && (Boolean(r.isLate) || rowSt.includes("late") || rowRem.includes("late"));
+                        if (rowSt !== "absent" && !rowSt.includes("leave") && !rowIsLate && r.punchInTime) {
+                          try { if (getIstTimeInfo(r.punchInTime).isLate) rowIsLate = true; } catch (e) {}
+                        }
+
+                        if (isAutoClosedRow) {
+                          return (
+                            <>
+                              <span
+                                style={{
+                                  padding: "4px 10px",
+                                  borderRadius: "20px",
+                                  fontSize: "0.75rem",
+                                  fontWeight: "700",
+                                  background: "rgba(249, 115, 22, 0.15)",
+                                  color: "#f97316",
+                                  border: "1px solid rgba(249, 115, 22, 0.35)",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: "4px"
+                                }}
+                              >
+                                Auto Closed
+                              </span>
+                              <span style={{ display: "block", fontSize: "0.7rem", color: "#fb923c", marginTop: "3px", fontWeight: "600" }}>
+                                Forgot Punch-Out
+                              </span>
+                            </>
+                          );
+                        }
+
+                        return (
+                          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "5px" }}>
                             <span
                               style={{
                                 padding: "4px 10px",
                                 borderRadius: "20px",
                                 fontSize: "0.75rem",
                                 fontWeight: "700",
-                                background: "rgba(249, 115, 22, 0.15)",
-                                color: "#f97316",
-                                border: "1px solid rgba(249, 115, 22, 0.35)",
-                                display: "inline-flex",
-                                alignItems: "center",
-                                gap: "4px"
+                                background: 
+                                  r.status === "Late" || r.status === "Incomplete" ? "rgba(245, 158, 11, 0.15)" :
+                                  (r.status === "Short Hours" || r.status === "Half Day" || r.status === "Absent") ? "rgba(239, 68, 68, 0.15)" :
+                                  r.status === "Overtime" ? "rgba(139, 92, 246, 0.15)" : "rgba(16, 185, 129, 0.15)",
+                                color:
+                                  r.status === "Late" || r.status === "Incomplete" ? "#f59e0b" :
+                                  (r.status === "Short Hours" || r.status === "Half Day" || r.status === "Absent") ? "var(--status-critical)" :
+                                  r.status === "Overtime" ? "var(--accent-purple)" : "var(--status-resolved)",
+                                border:
+                                  r.status === "Late" || r.status === "Incomplete" ? "1px solid rgba(245, 158, 11, 0.3)" :
+                                  (r.status === "Short Hours" || r.status === "Half Day" || r.status === "Absent") ? "1px solid rgba(239, 68, 68, 0.3)" :
+                                  r.status === "Overtime" ? "1px solid rgba(139, 92, 246, 0.3)" : "1px solid rgba(16, 185, 129, 0.3)"
                               }}
                             >
-                              Auto Closed
+                              {r.status}
                             </span>
-                            <span style={{ display: "block", fontSize: "0.7rem", color: "#fb923c", marginTop: "3px", fontWeight: "600" }}>
-                              Forgot Punch-Out
-                            </span>
-                          </>
-                        ) : (
-                          <span
-                            style={{
-                              padding: "4px 10px",
-                              borderRadius: "20px",
-                              fontSize: "0.75rem",
-                              fontWeight: "700",
-                              background: 
-                                r.status === "Late" || r.status === "Incomplete" ? "rgba(245, 158, 11, 0.15)" :
-                                (r.status === "Half Day" || r.status === "Absent") ? "rgba(239, 68, 68, 0.15)" :
-                                r.status === "Overtime" ? "rgba(139, 92, 246, 0.15)" : "rgba(16, 185, 129, 0.15)",
-                              color:
-                                r.status === "Late" || r.status === "Incomplete" ? "#f59e0b" :
-                                (r.status === "Half Day" || r.status === "Absent") ? "var(--status-critical)" :
-                                r.status === "Overtime" ? "var(--accent-purple)" : "var(--status-resolved)",
-                              border:
-                                r.status === "Late" || r.status === "Incomplete" ? "1px solid rgba(245, 158, 11, 0.3)" :
-                                (r.status === "Half Day" || r.status === "Absent") ? "1px solid rgba(239, 68, 68, 0.3)" :
-                                r.status === "Overtime" ? "1px solid rgba(139, 92, 246, 0.3)" : "1px solid rgba(16, 185, 129, 0.3)"
-                            }}
-                          >
-                            {r.status}
-                          </span>
-                        )}
-                        {r.modifiedBy && (
-                          <span style={{ display: "block", fontSize: "0.7rem", color: "var(--text-muted)", marginTop: "2px" }}>
-                            Modified by {r.modifiedBy}
-                          </span>
-                        )}
-                      </td>
+                            {rowIsLate && r.status !== "Late" && (
+                              <span
+                                style={{
+                                  padding: "3px 8px",
+                                  borderRadius: "20px",
+                                  fontSize: "0.68rem",
+                                  fontWeight: "700",
+                                  background: "rgba(245, 158, 11, 0.15)",
+                                  color: "#f59e0b",
+                                  border: "1px solid rgba(245, 158, 11, 0.3)"
+                                }}
+                                title="Punched in after 09:40 AM IST"
+                              >
+                                Late
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })()}
+                      {r.modifiedBy && (
+                        <span style={{ display: "block", fontSize: "0.7rem", color: "var(--text-muted)", marginTop: "2px" }}>
+                          Modified by {r.modifiedBy}
+                        </span>
+                      )}
+                    </td>
                       <td style={{ padding: "14px 16px", fontFamily: "monospace", color: "var(--text-secondary)" }}>
                         {r.totalBreakMinutes || 0} mins
                       </td>
@@ -1639,6 +1673,7 @@ export default function AttendanceTab({ user, mode }) {
                     <option value="Present">Present</option>
                     <option value="Absent">Absent</option>
                     <option value="Late">Late</option>
+                    <option value="Short Hours">Short Hours</option>
                     <option value="Half Day">Half Day</option>
                     <option value="Incomplete">Incomplete</option>
                     <option value="Completed">Completed</option>

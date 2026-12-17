@@ -58,7 +58,7 @@ export default function AttendanceLogs({ user }) {
   const [showCalendarModal, setShowCalendarModal] = useState(false);
   const [visibleLimit, setVisibleLimit] = useState(25);
 
-  const statuses = ['ALL', 'Present', 'Absent', 'Late', 'Half Day', 'Incomplete', 'Completed', 'Overtime', 'Auto Closed'];
+  const statuses = ['ALL', 'Present', 'Absent', 'Late', 'Short Hours', 'Half Day', 'Incomplete', 'Completed', 'Overtime', 'Auto Closed'];
 
   const getLogs = async () => {
     setLoading(true);
@@ -96,8 +96,8 @@ export default function AttendanceLogs({ user }) {
       const rem = (r.remarks || '').toLowerCase();
 
       if (statusFilter === 'Late') {
-        let isLate = st.includes('late') || rem.includes('late');
-        if (!isLate && r.punchInTime) {
+        let isLate = st !== 'absent' && (Boolean(r.isLate) || st.includes('late') || rem.includes('late'));
+        if (st !== 'absent' && !isLate && r.punchInTime) {
           try {
             const pDate = new Date(r.punchInTime);
             if (pDate.getHours() * 60 + pDate.getMinutes() > 580) { // Punched in after 09:40 AM
@@ -122,6 +122,7 @@ export default function AttendanceLogs({ user }) {
       case 'Late':
       case 'Incomplete':
         return { bg: '#fffbeb', text: '#d97706', border: '#fde68a' };
+      case 'Short Hours':
       case 'Half Day':
       case 'Absent':
         return { bg: '#fef2f2', text: '#dc2626', border: '#fca5a5' };
@@ -162,8 +163,8 @@ export default function AttendanceLogs({ user }) {
       const st = (r.status || '').toLowerCase().trim();
       const rem = (r.remarks || '').toLowerCase();
 
-      let isLate = st.includes('late') || rem.includes('late');
-      if (!isLate && r.punchInTime) {
+      let isLate = st !== 'absent' && (Boolean(r.isLate) || st.includes('late') || rem.includes('late'));
+      if (st !== 'absent' && !isLate && r.punchInTime) {
         try {
           const pDate = new Date(r.punchInTime);
           const hrs = pDate.getHours();
@@ -334,15 +335,27 @@ export default function AttendanceLogs({ user }) {
               <View key={r.id || r.date} style={[styles.recordCard, { backgroundColor: themeColors.cardBg, borderColor: themeColors.border }]}>
                 <View style={styles.recordHeader}>
                   <Text style={[styles.recordDate, { color: themeColors.textPrimary }]}>📆 {r.date}</Text>
-                  <View
-                    style={[
-                      styles.statusBadge,
-                      { backgroundColor: colors.bg, borderColor: colors.border },
-                    ]}
-                  >
-                    <Text style={[styles.statusText, { color: colors.text }]}>
-                      {r.status || 'Present'}
-                    </Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    {r.isLate && r.status !== 'Late' && r.status !== 'Absent' && (
+                      <View
+                        style={[
+                          styles.statusBadge,
+                          { backgroundColor: '#fffbeb', borderColor: '#fde68a' },
+                        ]}
+                      >
+                        <Text style={[styles.statusText, { color: '#d97706' }]}>Late</Text>
+                      </View>
+                    )}
+                    <View
+                      style={[
+                        styles.statusBadge,
+                        { backgroundColor: colors.bg, borderColor: colors.border },
+                      ]}
+                    >
+                      <Text style={[styles.statusText, { color: colors.text }]}>
+                        {r.status || 'Present'}
+                      </Text>
+                    </View>
                   </View>
                 </View>
 

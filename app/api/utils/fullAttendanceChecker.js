@@ -100,7 +100,7 @@ export async function checkAndSendSummaryReport(connectionOverride = null, perio
               attStatus: 'Auto Closed (Forgot Punch-Out)',
               remarks: att.remarks || 'Auto punched-out at 09:00 PM'
             });
-          } else if (att.status === 'Incomplete') {
+          } else if (att.status === 'Incomplete' || att.status === 'Short Hours') {
             incompleteEmps.push({
               ...emp,
               name: recordEmpName,
@@ -227,6 +227,8 @@ export async function checkAndSendSummaryReport(connectionOverride = null, perio
           statusBgColor = '#fef9c3'; statusBadgeColor = '#854d0e';
         } else if (currentStatus === 'Incomplete') {
           statusBgColor = '#fef3c7'; statusBadgeColor = '#b45309';
+        } else if (currentStatus === 'Short Hours') {
+          statusBgColor = '#ffe4e6'; statusBadgeColor = '#be123c';
         } else if (currentStatus === 'Half Day') {
           statusBgColor = '#ffedd5'; statusBadgeColor = '#9a3412';
         } else if (currentStatus === 'Absent') {
@@ -378,7 +380,7 @@ export async function checkAndSendSummaryReport(connectionOverride = null, perio
 
       if (incompleteEmps.length > 0) {
         textDetails += `\n=======================================================\n`;
-        textDetails += `⏳ TODAY'S INCOMPLETE WORKING HOURS (< 8h) [${incompleteEmps.length}]\n`;
+        textDetails += `⏳ TODAY'S INCOMPLETE / SHORT HOURS (< 9h) [${incompleteEmps.length}]\n`;
         textDetails += `=======================================================\n`;
         textDetails += incompleteEmps.map((e, idx) => formatEmpText(e, idx, false)).join('\n\n') + '\n';
       }
@@ -399,7 +401,7 @@ export async function checkAndSendSummaryReport(connectionOverride = null, perio
         textDetails += `(No employees absent today)\n`;
       }
 
-      const textBody = `${subject}\n\nDate: ${todayStr}\nGenerated Period: ${period}\n\n📊 KPI SUMMARY:\n- Total Team Size: ${activeEmps.length}\n- Present Today: ${presentEmps.length}\n${isMorning ? `- ⚠️ Forgot Out Yesterday (${yesterdayStr}): ${yesterdayAutoClosedEmps.length}\n` : `- ⚠️ Auto-Closed Today (9:00 PM): ${autoClosedEmps.length}\n`}- Incomplete Hours (< 8h): ${incompleteEmps.length}\n- Half Day Today: ${halfDayEmps.length}\n- Absent Today: ${missingEmps.length}\n${textDetails}\n\nLog in to DeviceDesk Admin Panel for full interactive dashboard and live records.`;
+      const textBody = `${subject}\n\nDate: ${todayStr}\nGenerated Period: ${period}\n\n📊 KPI SUMMARY:\n- Total Team Size: ${activeEmps.length}\n- Present Today: ${presentEmps.length}\n${isMorning ? `- ⚠️ Forgot Out Yesterday (${yesterdayStr}): ${yesterdayAutoClosedEmps.length}\n` : `- ⚠️ Auto-Closed Today (9:00 PM): ${autoClosedEmps.length}\n`}- Incomplete / Short Hours (< 9h): ${incompleteEmps.length}\n- Half Day Today: ${halfDayEmps.length}\n- Absent Today: ${missingEmps.length}\n${textDetails}\n\nLog in to DeviceDesk Admin Panel for full interactive dashboard and live records.`;
 
       // 8. HTML Body Formatting
       const headerColor = isEvening ? '#1e1b4b' : isMorning ? '#0369a1' : '#0284c7';
@@ -519,7 +521,7 @@ export async function checkAndSendSummaryReport(connectionOverride = null, perio
             ${incompleteEmps.length > 0 ? `
             <div style="margin-bottom: 24px;">
               <h4 style="margin: 0 0 10px 0; color: #b45309; font-size: 15px; border-left: 4px solid #f59e0b; padding-left: 10px;">
-                ⏳ Incomplete Working Hours (< 8h) (${todayStr})
+                ⏳ Incomplete / Short Working Hours (< 9h) (${todayStr})
               </h4>
               <table style="width: 100%; border-collapse: collapse; font-size: 12px; border: 1px solid #e2e8f0; border-radius: 6px; overflow: hidden;">
                 <thead>

@@ -3,6 +3,7 @@ import { getPool } from '../../db/db.js';
 import { checkAndSendSummaryReport } from '../../utils/fullAttendanceChecker.js';
 import { checkAuth } from '../../utils/storageManager.js';
 import { logSecurityEvent } from '../../utils/securityLogger.js';
+import { getMinutesBetween, parseIstMs } from '../../utils/istDate.js';
 
 export async function POST(request) {
   let body;
@@ -30,13 +31,13 @@ export async function POST(request) {
     let totalBreakMins = 0;
 
     if (punchInTime && punchOutTime) {
-      const startMs = new Date(punchInTime).getTime();
-      const endMs = new Date(punchOutTime).getTime();
+      const startMs = parseIstMs(punchInTime);
+      const endMs = parseIstMs(punchOutTime);
       if (endMs < startMs) {
         await connection.rollback();
         return NextResponse.json({ success: false, message: 'Punch Out time cannot be earlier than Punch In time!' }, { status: 400 });
       }
-      totalWorkMins = Math.max(0, Math.round((endMs - startMs) / 60000));
+      totalWorkMins = getMinutesBetween(punchInTime, punchOutTime);
       netWorkMins = totalWorkMins;
     }
 

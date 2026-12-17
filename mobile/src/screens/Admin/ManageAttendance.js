@@ -31,7 +31,9 @@ const AttendanceRecordItem = React.memo(({ item, index, isDark, themeColors, sty
   const getStatusColor = (status = '') => {
     const s = status.toLowerCase();
     if (s.includes('present') || s.includes('completed')) return '#10b981';
-    if (s.includes('late')) return '#f59e0b';
+    if (s.includes('overtime')) return '#8b5cf6';
+    if (s.includes('late') || s.includes('incomplete')) return '#f59e0b';
+    if (s.includes('short')) return '#dc2626';
     if (s.includes('half')) return '#ea580c';
     if (s.includes('absent')) return '#ef4444';
     if (s.includes('leave')) return '#3b82f6';
@@ -71,8 +73,15 @@ const AttendanceRecordItem = React.memo(({ item, index, isDark, themeColors, sty
             ID: {item.employeeId} · {item.department || 'Staff'} · {item.date}
           </Text>
         </View>
-        <View style={[styles.statusBadge, { backgroundColor: `${stColor}22`, borderColor: stColor }]}>
-          <Text style={[styles.statusBadgeText, { color: stColor }]}>{item.status || 'Present'}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          {item.isLate && item.status !== 'Late' && item.status !== 'Absent' && (
+            <View style={[styles.statusBadge, { backgroundColor: '#f59e0b22', borderColor: '#f59e0b' }]}>
+              <Text style={[styles.statusBadgeText, { color: '#f59e0b' }]}>Late</Text>
+            </View>
+          )}
+          <View style={[styles.statusBadge, { backgroundColor: `${stColor}22`, borderColor: stColor }]}>
+            <Text style={[styles.statusBadgeText, { color: stColor }]}>{item.status || 'Present'}</Text>
+          </View>
         </View>
       </View>
 
@@ -386,16 +395,18 @@ export default function ManageAttendance({ currentUser, onBack }) {
         const rem = (r.remarks || '').toLowerCase();
 
         if (statusFilter === 'Late') {
-          let isLate = st.includes('late') || rem.includes('late');
-          if (!isLate && r.punchInTime) {
+          let isLate = st !== 'absent' && (Boolean(r.isLate) || st.includes('late') || rem.includes('late'));
+          if (st !== 'absent' && !isLate && r.punchInTime) {
             try {
               const inDate = new Date(r.punchInTime);
               const inHours = inDate.getHours();
               const inMins = inDate.getMinutes();
-              if (inHours > 9 || (inHours === 9 && inMins > 45)) isLate = true;
+              if (inHours > 9 || (inHours === 9 && inMins > 40)) isLate = true;
             } catch (e) {}
           }
           if (!isLate) return false;
+        } else if (statusFilter === 'Short Hours') {
+          if (st !== 'short hours') return false;
         } else if (statusFilter === 'Half Day') {
           if (!st.includes('half')) return false;
         } else if (statusFilter === 'Incomplete') {
@@ -403,7 +414,7 @@ export default function ManageAttendance({ currentUser, onBack }) {
         } else if (statusFilter === 'Absent') {
           if (!st.includes('absent')) return false;
         } else if (statusFilter === 'Present') {
-          if (!st.includes('present') && !st.includes('completed')) return false;
+          if (!st.includes('present') && !st.includes('completed') && !st.includes('overtime')) return false;
         } else if (statusFilter === 'Leave') {
           if (!st.includes('leave')) return false;
         }
@@ -451,13 +462,13 @@ export default function ManageAttendance({ currentUser, onBack }) {
       const st = (r.status || '').toLowerCase().trim();
       const rem = (r.remarks || '').toLowerCase();
 
-      let isLate = st.includes('late') || rem.includes('late');
-      if (!isLate && r.punchInTime) {
+      let isLate = st !== 'absent' && (Boolean(r.isLate) || st.includes('late') || rem.includes('late'));
+      if (st !== 'absent' && !isLate && r.punchInTime) {
         try {
           const inDate = new Date(r.punchInTime);
           const inHours = inDate.getHours();
           const inMins = inDate.getMinutes();
-          if (inHours > 9 || (inHours === 9 && inMins > 45)) isLate = true;
+          if (inHours > 9 || (inHours === 9 && inMins > 40)) isLate = true;
         } catch (e) {}
       }
 
@@ -597,7 +608,7 @@ export default function ManageAttendance({ currentUser, onBack }) {
 
       {/* Status Filter Chips */}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.statusChipsScroll}>
-        {['ALL', 'Present', 'Late', 'Half Day', 'Incomplete', 'Absent', 'Leave'].map((st) => (
+        {['ALL', 'Present', 'Late', 'Short Hours', 'Half Day', 'Incomplete', 'Absent', 'Leave'].map((st) => (
           <TouchableOpacity
             key={st}
             style={[styles.statusChip, statusFilter === st && styles.statusChipActive]}

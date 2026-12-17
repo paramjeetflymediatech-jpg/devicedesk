@@ -1,29 +1,33 @@
 import { sendMailNotification } from './mailHelper.js';
 import { formatIstTime, formatDurationMinutes } from './istDate.js';
 
-export const HALF_DAY_MAX_MINUTES = 240; // < 4 hours
-export const FULL_DAY_MIN_MINUTES = 480; // 8 hours net working time required for Completed
-export const OVERTIME_MIN_MINUTES = 540; // >= 9 hours
+export const HALF_DAY_MINUTES = 240; // Exactly 4 hours = Half Day (< 4h = Short Hours)
+export const FULL_DAY_MIN_MINUTES = 540; // Exactly 9 hours net working time required for Completed
+export const OVERTIME_MIN_MINUTES = 540; // > 9 hours = Overtime
 
 /**
- * Resolves the final attendance status upon punch-out based on net working minutes.
- * - < 240 mins (< 4h): 'Half Day'
- * - 240..479 mins (4h - 7h 59m): 'Incomplete'
- * - 480..539 mins (8h - 8h 59m): 'Completed'
- * - >= 540 mins (>= 9h): 'Overtime'
+ * Resolves the final attendance status upon punch-out based on exact net working minutes:
+ * - < 240 mins (< 4h): 'Short Hours'
+ * - === 240 mins (= 4h 00m): 'Half Day'
+ * - 241..539 mins (4h 01m - 8h 59m): 'Incomplete'
+ * - === 540 mins (= 9h 00m): 'Completed'
+ * - > 540 mins (> 9h 00m): 'Overtime'
  */
 export function resolvePunchOutStatus(netWorkMinutes) {
   const mins = Math.max(0, Number(netWorkMinutes) || 0);
-  if (mins < HALF_DAY_MAX_MINUTES) {
+  if (mins < HALF_DAY_MINUTES) {
+    return 'Short Hours';
+  }
+  if (mins === HALF_DAY_MINUTES) {
     return 'Half Day';
   }
   if (mins < FULL_DAY_MIN_MINUTES) {
     return 'Incomplete';
   }
-  if (mins >= OVERTIME_MIN_MINUTES) {
-    return 'Overtime';
+  if (mins === FULL_DAY_MIN_MINUTES) {
+    return 'Completed';
   }
-  return 'Completed';
+  return 'Overtime';
 }
 
 /**
@@ -121,7 +125,7 @@ async function dispatchUserAndHrEmails({
 
 /**
  * Sends incomplete working hours email alerts to both the employee and HR
- * whenever net working minutes are below the required full-day threshold (480 mins / 8h).
+ * whenever net working minutes are below the required full-day threshold (540 mins / 9h).
  */
 export async function notifyIncompleteWorkingHours({
   pool,

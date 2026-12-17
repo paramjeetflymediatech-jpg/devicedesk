@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getPool } from '../../db/db.js';
-import { getIstTimeInfo } from '../../utils/istDate.js';
+import { getIstTimeInfo, getMinutesBetween } from '../../utils/istDate.js';
+import { resolvePunchOutStatus } from '../../utils/attendanceStatusHelper.js';
 
 export async function GET(request) {
   const { searchParams } = new URL(request.url);
@@ -123,35 +124,52 @@ export async function GET(request) {
       }
     }
 
-    // Summary calculation
+    // Summary calculation & dynamic status normalization (ensures old records reflect current hour rules & Late badge)
     const totalRecords = records.length;
     let totalNetMinutes = 0;
     let presentCount = 0;
     let lateCount = 0;
     let halfDayCount = 0;
+    let shortHoursCount = 0;
     let incompleteCount = 0;
     let absentCount = 0;
     let autoClosedCount = 0;
 
     records.forEach(r => {
+      const rawSt = (r.status || '').toLowerCase().trim();
+      const rem = (r.remarks || '').toLowerCase();
+      const isAutoClosed = (rawSt === 'auto closed' || rem.includes('auto punched-out') || rem.includes('auto closed')) && rawSt !== 'absent';
+      const isProtectedStatus = Boolean(r.modifiedBy) || rawSt === 'absent' || rawSt.includes('leave') || isAutoClosed;
+
+      // Recompute status from net working minutes for completed punch-in/out records not manually overridden by Admin
+      if (!isProtectedStatus && r.punchInTime && r.punchOutTime) {
+        let netMins = Number(r.netWorkMinutes || 0);
+        if (netMins <= 0 && !r.isVirtual) {
+          const totalMins = getMinutesBetween(r.punchInTime, r.punchOutTime);
+          netMins = Math.max(0, totalMins - Number(r.totalBreakMinutes || 0));
+          r.netWorkMinutes = netMins;
+        }
+        r.status = resolvePunchOutStatus(netMins);
+      }
+
       totalNetMinutes += (r.netWorkMinutes || 0);
       const st = (r.status || '').toLowerCase().trim();
-      const rem = (r.remarks || '').toLowerCase();
 
-      const isAutoClosed = (st === 'auto closed' || rem.includes('auto punched-out') || rem.includes('auto closed')) && st !== 'absent';
       if (isAutoClosed) {
         autoClosedCount++;
       }
 
-      let isLate = st !== 'absent' && (st.includes('late') || rem.includes('late'));
+      let isLate = st !== 'absent' && !st.includes('leave') && (rawSt.includes('late') || rem.includes('late'));
 
-      if (st !== 'absent' && !isLate && r.punchInTime) {
+      if (st !== 'absent' && !st.includes('leave') && !isLate && r.punchInTime) {
         try {
           if (getIstTimeInfo(r.punchInTime).isLate) {
             isLate = true;
           }
         } catch (e) {}
       }
+
+      r.isLate = isLate;
 
       if (st === 'absent') {
         absentCount++;
@@ -162,6 +180,8 @@ export async function GET(request) {
         presentCount++;
       } else if (st.includes('half')) {
         halfDayCount++;
+      } else if (st === 'short hours') {
+        shortHoursCount++;
       } else if (st === 'incomplete') {
         incompleteCount++;
       }
@@ -184,6 +204,7 @@ export async function GET(request) {
         presentCount,
         lateCount,
         halfDayCount,
+        shortHoursCount,
         incompleteCount,
         absentCount,
         autoClosedCount,
