@@ -141,10 +141,16 @@ export async function GET(request) {
       const isAutoClosed = (rawSt === 'auto closed' || rem.includes('auto punched-out') || rem.includes('auto closed')) && rawSt !== 'absent';
       const isProtectedStatus = Boolean(r.modifiedBy) || rawSt === 'absent' || rawSt.includes('leave') || isAutoClosed;
 
-      // Recompute status from net working minutes for completed punch-in/out records not manually overridden by Admin
+      // Recompute status from minute-accurate working hours for completed punch-in/out records not manually overridden by Admin
       if (!isProtectedStatus && r.punchInTime && r.punchOutTime) {
+        const isEsp32 = (r.punchSource || '').toUpperCase() === 'ESP32_BIOMETRIC';
         let netMins = Number(r.netWorkMinutes || 0);
-        if (netMins <= 0 && !r.isVirtual) {
+        if (!isEsp32 && !r.isVirtual) {
+          const totalMins = getMinutesBetween(r.punchInTime, r.punchOutTime);
+          netMins = Math.max(0, totalMins - Number(r.totalBreakMinutes || 0));
+          r.totalWorkMinutes = totalMins;
+          r.netWorkMinutes = netMins;
+        } else if (netMins <= 0 && !r.isVirtual) {
           const totalMins = getMinutesBetween(r.punchInTime, r.punchOutTime);
           netMins = Math.max(0, totalMins - Number(r.totalBreakMinutes || 0));
           r.netWorkMinutes = netMins;

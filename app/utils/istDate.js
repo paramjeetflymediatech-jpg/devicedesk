@@ -136,12 +136,14 @@ export function parseIstMs(dtInput) {
 }
 
 /**
- * Calculates duration between two timestamps in minutes using Temporal.Duration
+ * Calculates duration between two timestamps in minutes using Temporal.Duration.
+ * Aligns both endpoints to minute precision (second: 0) so displayed HH:MM timestamps
+ * match calculated shift hours exactly (e.g., 9:46 AM to 6:46 PM = exact 9h 00m).
  */
 export function getMinutesBetween(startInput, endInput) {
   try {
-    const start = toIstZonedDateTime(startInput);
-    const end = toIstZonedDateTime(endInput);
+    const start = toIstZonedDateTime(startInput).with({ second: 0, millisecond: 0, microsecond: 0, nanosecond: 0 });
+    const end = toIstZonedDateTime(endInput).with({ second: 0, millisecond: 0, microsecond: 0, nanosecond: 0 });
     const duration = start.until(end, { largestUnit: 'minute' });
     return Math.max(1, Math.floor(duration.minutes));
   } catch (e) {
