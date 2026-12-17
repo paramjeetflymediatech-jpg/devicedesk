@@ -124,7 +124,7 @@ export async function GET(request) {
       }
     }
 
-    // Preload break rows for any currently active (unclosed) sessions so we can compute live working hours accurately
+    // Preload break rows for active sessions and door sessions for completed ESP32_BIOMETRIC sessions
     const { timeIso: nowIso } = getIstTimeInfo();
     const activeIds = records
       .filter(r => r.punchInTime && !r.punchOutTime && !r.isVirtual && (r.status || '').toLowerCase().trim() !== 'absent' && !(r.status || '').toLowerCase().includes('leave'))
@@ -146,6 +146,40 @@ export async function GET(request) {
         }
       } catch (brkErr) {
         console.warn('[API /attendance/list] Failed to load active breaks:', brkErr.message);
+      }
+    }
+
+    const esp32CompletedRecords = records.filter(
+      r => !r.isVirtual && r.punchInTime && r.punchOutTime && (r.punchSource || '').toUpperCase() === 'ESP32_BIOMETRIC'
+    );
+    const doorSessionsByEmpDate = new Map();
+    if (esp32CompletedRecords.length > 0) {
+      try {
+        const empIds = [...new Set(esp32CompletedRecords.map(r => r.employeeId))];
+        const dates = [...new Set(esp32CompletedRecords.map(r => r.date))];
+        const empPh = empIds.map(() => '?').join(', ');
+        const datePh = dates.map(() => '?').join(', ');
+        const [doorRows] = await pool.query(
+          `SELECT employee_id, attendance_date, in_time, out_time
+           FROM biometric_door_sessions
+           WHERE status = 'COMPLETED'
+             AND in_time IS NOT NULL
+             AND out_time IS NOT NULL
+             AND employee_id IN (${empPh})
+             AND attendance_date IN (${datePh})
+           ORDER BY in_time ASC`,
+          [...empIds, ...dates]
+        );
+        for (const ds of doorRows) {
+          const dStr = typeof ds.attendance_date === 'string' ? ds.attendance_date.slice(0, 10) : String(ds.attendance_date);
+          const key = `${ds.employee_id}__${dStr}`;
+          if (!doorSessionsByEmpDate.has(key)) {
+            doorSessionsByEmpDate.set(key, []);
+          }
+          doorSessionsByEmpDate.get(key).push(ds);
+        }
+      } catch (doorErr) {
+        console.warn('[API /attendance/list] Failed to load ESP32 door sessions:', doorErr.message);
       }
     }
 
@@ -206,15 +240,33 @@ export async function GET(request) {
         // Recompute status from minute-accurate working hours for completed punch-in/out records not manually overridden by Admin
         const isEsp32 = (r.punchSource || '').toUpperCase() === 'ESP32_BIOMETRIC';
         let netMins = Number(r.netWorkMinutes || 0);
-        if (!isEsp32 && !r.isVirtual) {
-          const totalMins = getMinutesBetween(r.punchInTime, r.punchOutTime);
-          netMins = Math.max(0, totalMins - Number(r.totalBreakMinutes || 0));
-          r.totalWorkMinutes = totalMins;
-          r.netWorkMinutes = netMins;
-        } else if (netMins <= 0 && !r.isVirtual) {
-          const totalMins = getMinutesBetween(r.punchInTime, r.punchOutTime);
-          netMins = Math.max(0, totalMins - Number(r.totalBreakMinutes || 0));
-          r.netWorkMinutes = netMins;
+        if (!r.isVirtual) {
+          if (isEsp32) {
+            const dsKey = `${r.employeeId}__${r.date}`;
+            const doorSessions = doorSessionsByEmpDate.get(dsKey) || [];
+            if (doorSessions.length > 1) {
+              const cumulativeInsideMins = doorSessions.reduce(
+                (acc, ds) => acc + getMinutesBetween(ds.in_time, ds.out_time),
+                0
+              );
+              const grossShiftMins = Math.max(cumulativeInsideMins, getMinutesBetween(r.punchInTime, r.punchOutTime));
+              const outsideBreakMins = Math.max(0, grossShiftMins - cumulativeInsideMins);
+              r.totalWorkMinutes = grossShiftMins;
+              r.totalBreakMinutes = outsideBreakMins;
+              netMins = cumulativeInsideMins;
+              r.netWorkMinutes = netMins;
+            } else {
+              const totalMins = getMinutesBetween(r.punchInTime, r.punchOutTime);
+              netMins = Math.max(0, totalMins - Number(r.totalBreakMinutes || 0));
+              r.totalWorkMinutes = totalMins;
+              r.netWorkMinutes = netMins;
+            }
+          } else {
+            const totalMins = getMinutesBetween(r.punchInTime, r.punchOutTime);
+            netMins = Math.max(0, totalMins - Number(r.totalBreakMinutes || 0));
+            r.totalWorkMinutes = totalMins;
+            r.netWorkMinutes = netMins;
+          }
         }
         r.status = resolvePunchOutStatus(netMins, { isHalfDayArrival });
       }

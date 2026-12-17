@@ -1317,12 +1317,12 @@ export default function AttendanceTab({ user, mode }) {
                             fontSize: "0.68rem",
                             padding: "2px 6px",
                             borderRadius: "4px",
-                            background: r.punchSource === "QR_CARD" ? "rgba(16, 185, 129, 0.15)" : r.punchSource === "BIOMETRIC" ? "rgba(168, 85, 247, 0.15)" : "rgba(59, 130, 246, 0.15)",
-                            color: r.punchSource === "QR_CARD" ? "#34d399" : r.punchSource === "BIOMETRIC" ? "#c084fc" : "#60a5fa",
+                            background: r.punchSource === "QR_CARD" ? "rgba(16, 185, 129, 0.15)" : (r.punchSource === "BIOMETRIC" || r.punchSource === "ESP32_BIOMETRIC") ? "rgba(168, 85, 247, 0.15)" : "rgba(59, 130, 246, 0.15)",
+                            color: r.punchSource === "QR_CARD" ? "#34d399" : (r.punchSource === "BIOMETRIC" || r.punchSource === "ESP32_BIOMETRIC") ? "#c084fc" : "#60a5fa",
                             fontWeight: 600,
                             letterSpacing: "0.3px"
                           }}>
-                            {r.punchSource === "QR_CARD" ? "🪪 QR Card" : r.punchSource === "BIOMETRIC" ? "🏷️ Biometric" : "📱 Mobile"}
+                            {r.punchSource === "QR_CARD" ? "🪪 QR Card" : (r.punchSource === "BIOMETRIC" || r.punchSource === "ESP32_BIOMETRIC") ? "🏷️ Biometric" : "📱 Mobile"}
                           </div>
                         )}
                         {r.punchInLatitude && (

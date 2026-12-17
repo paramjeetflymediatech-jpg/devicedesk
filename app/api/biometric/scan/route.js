@@ -85,7 +85,7 @@ export async function POST(request) {
     mysqlIstDateTime,
     isLate,
     isHalfDayArrival,
-    nowMs
+    epochMs: nowMs
   } = getIstTimeInfo();
 
   let mapping = mappings?.[0] || null;
