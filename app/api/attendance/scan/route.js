@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { getPool } from '../../db/db.js';
 import { getClientIp, isAllowedOfficeIp, verifyKioskToken } from '../../utils/kioskSecurity.js';
 import { getIstTimeInfo, parseIstMs, getMinutesBetween } from '../../utils/istDate.js';
-import { FULL_DAY_MIN_MINUTES, resolvePunchOutStatus, notifyIncompleteWorkingHours } from '../../utils/attendanceStatusHelper.js';
+import { FULL_DAY_MIN_MINUTES, resolvePunchInStatus, resolvePunchOutStatus, notifyIncompleteWorkingHours } from '../../utils/attendanceStatusHelper.js';
 
 export async function POST(request) {
   // 1. Office IP Verification (if configured)
@@ -93,7 +93,7 @@ export async function POST(request) {
       }, { status: 403 });
     }
 
-    const { dateStr, timeFormatted, timeIso, isLate: punchInIsLate, epochMs: nowMs } = getIstTimeInfo();
+    const { dateStr, timeFormatted, timeIso, isLate: punchInIsLate, isHalfDayArrival: punchInIsHalfDay, epochMs: nowMs } = getIstTimeInfo();
     const nowIso = timeIso;
     const todayStr = dateStr;
 
@@ -125,9 +125,8 @@ export async function POST(request) {
         }, { status: 400 });
       }
 
-      // Check if Late: Shift start 09:30 AM, grace period ends 09:40 AM (calculated via Temporal in IST)
-      const isLate = punchInIsLate;
-      const status = isLate ? 'Late' : 'Present';
+      // Check arrival status: <= 09:40 AM -> Present | 09:41 AM - 01:30 PM -> Late | > 01:30 PM -> Half Day
+      const status = resolvePunchInStatus({ isLate: punchInIsLate, isHalfDayArrival: punchInIsHalfDay });
 
       const recordId = `att_qr_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`;
 
@@ -214,8 +213,9 @@ export async function POST(request) {
 
     const totalWorkMins = getMinutesBetween(activeRecord.punchInTime, nowIso);
     const netWorkMins = Math.max(0, totalWorkMins - finalBreakMins);
+    const { isHalfDayArrival } = activeRecord.punchInTime ? getIstTimeInfo(activeRecord.punchInTime) : { isHalfDayArrival: false };
 
-    const finalStatus = resolvePunchOutStatus(netWorkMins);
+    const finalStatus = resolvePunchOutStatus(netWorkMins, { isHalfDayArrival });
 
     const hours = Math.floor(netWorkMins / 60);
     const mins = netWorkMins % 60;

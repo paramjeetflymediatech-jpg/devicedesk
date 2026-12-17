@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getPool } from '../../db/db.js';
 import { getIstTimeInfo, getMinutesBetween } from '../../utils/istDate.js';
-import { FULL_DAY_MIN_MINUTES, resolvePunchOutStatus, notifyIncompleteWorkingHours } from '../../utils/attendanceStatusHelper.js';
+import { FULL_DAY_MIN_MINUTES, resolvePunchInStatus, resolvePunchOutStatus, notifyIncompleteWorkingHours } from '../../utils/attendanceStatusHelper.js';
 
 export async function POST(request) {
   let body;
@@ -79,7 +79,7 @@ export async function POST(request) {
 
       if (existingRows.length === 0) {
         // First punch of day -> PUNCH IN
-        const status = timeInfo.isLate ? 'Late' : 'Present';
+        const status = resolvePunchInStatus({ isLate: timeInfo.isLate, isHalfDayArrival: timeInfo.isHalfDayArrival });
 
         const recordId = `att_bio_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`;
 
@@ -94,8 +94,9 @@ export async function POST(request) {
         const record = existingRows[0];
         const totalWorkMins = getMinutesBetween(record.punchInTime, punchIso);
         const netWorkMins = Math.max(0, totalWorkMins - (record.totalBreakMinutes || 0));
+        const { isHalfDayArrival } = record.punchInTime ? getIstTimeInfo(record.punchInTime) : { isHalfDayArrival: false };
 
-        const finalStatus = resolvePunchOutStatus(netWorkMins);
+        const finalStatus = resolvePunchOutStatus(netWorkMins, { isHalfDayArrival });
 
         await connection.execute(
           `UPDATE attendance_records SET 

@@ -124,7 +124,32 @@ export async function GET(request) {
       }
     }
 
-    // Summary calculation & dynamic status normalization (ensures old records reflect current hour rules & Late badge)
+    // Preload break rows for any currently active (unclosed) sessions so we can compute live working hours accurately
+    const { timeIso: nowIso } = getIstTimeInfo();
+    const activeIds = records
+      .filter(r => r.punchInTime && !r.punchOutTime && !r.isVirtual && (r.status || '').toLowerCase().trim() !== 'absent' && !(r.status || '').toLowerCase().includes('leave'))
+      .map(r => r.id);
+
+    const breaksByAttendanceId = new Map();
+    if (activeIds.length > 0) {
+      try {
+        const placeholders = activeIds.map(() => '?').join(', ');
+        const [breakRows] = await pool.query(
+          `SELECT attendanceId, startTime, endTime, durationMinutes FROM attendance_breaks WHERE attendanceId IN (${placeholders})`,
+          activeIds
+        );
+        for (const b of breakRows) {
+          if (!breaksByAttendanceId.has(b.attendanceId)) {
+            breaksByAttendanceId.set(b.attendanceId, []);
+          }
+          breaksByAttendanceId.get(b.attendanceId).push(b);
+        }
+      } catch (brkErr) {
+        console.warn('[API /attendance/list] Failed to load active breaks:', brkErr.message);
+      }
+    }
+
+    // Summary calculation & dynamic status normalization (ensures old records reflect current hour rules, morningStatus & live hours)
     const totalRecords = records.length;
     let totalNetMinutes = 0;
     let presentCount = 0;
@@ -140,9 +165,45 @@ export async function GET(request) {
       const rem = (r.remarks || '').toLowerCase();
       const isAutoClosed = (rawSt === 'auto closed' || rem.includes('auto punched-out') || rem.includes('auto closed')) && rawSt !== 'absent';
       const isProtectedStatus = Boolean(r.modifiedBy) || rawSt === 'absent' || rawSt.includes('leave') || isAutoClosed;
+      const isActiveWorking = Boolean(r.punchInTime && !r.punchOutTime && rawSt !== 'absent' && !rawSt.includes('leave') && !r.isVirtual);
 
-      // Recompute status from minute-accurate working hours for completed punch-in/out records not manually overridden by Admin
-      if (!isProtectedStatus && r.punchInTime && r.punchOutTime) {
+      let punchInfo = null;
+      if (r.punchInTime) {
+        try {
+          punchInfo = getIstTimeInfo(r.punchInTime);
+        } catch (e) {}
+      }
+      const isHalfDayArrival = Boolean(punchInfo?.isHalfDayArrival);
+
+      r.isCurrentlyWorking = isActiveWorking;
+      r.isHalfDayArrival = isHalfDayArrival;
+
+      if (isActiveWorking) {
+        // Compute live current working hours up to nowIso
+        const liveTotalMins = getMinutesBetween(r.punchInTime, nowIso);
+        const attBreaks = breaksByAttendanceId.get(r.id) || [];
+        let liveBreakMins = 0;
+        if (attBreaks.length > 0) {
+          for (const b of attBreaks) {
+            if (b.endTime) {
+              liveBreakMins += Number(b.durationMinutes || getMinutesBetween(b.startTime, b.endTime));
+            } else if (b.startTime) {
+              liveBreakMins += getMinutesBetween(b.startTime, nowIso);
+            }
+          }
+        } else {
+          liveBreakMins = Number(r.totalBreakMinutes || 0);
+        }
+        const liveNetMins = Math.max(0, liveTotalMins - liveBreakMins);
+        r.totalWorkMinutes = liveTotalMins;
+        r.totalBreakMinutes = liveBreakMins;
+        r.netWorkMinutes = liveNetMins;
+        r.currentWorkMinutes = liveNetMins;
+        if (!Boolean(r.modifiedBy)) {
+          r.status = r.breakStatus === 'On Break' ? 'On Break' : (isHalfDayArrival ? 'Half Day' : 'Working');
+        }
+      } else if (!isProtectedStatus && r.punchInTime && r.punchOutTime) {
+        // Recompute status from minute-accurate working hours for completed punch-in/out records not manually overridden by Admin
         const isEsp32 = (r.punchSource || '').toUpperCase() === 'ESP32_BIOMETRIC';
         let netMins = Number(r.netWorkMinutes || 0);
         if (!isEsp32 && !r.isVirtual) {
@@ -155,7 +216,7 @@ export async function GET(request) {
           netMins = Math.max(0, totalMins - Number(r.totalBreakMinutes || 0));
           r.netWorkMinutes = netMins;
         }
-        r.status = resolvePunchOutStatus(netMins);
+        r.status = resolvePunchOutStatus(netMins, { isHalfDayArrival });
       }
 
       totalNetMinutes += (r.netWorkMinutes || 0);
@@ -165,24 +226,34 @@ export async function GET(request) {
         autoClosedCount++;
       }
 
-      let isLate = st !== 'absent' && !st.includes('leave') && (rawSt.includes('late') || rem.includes('late'));
-
-      if (st !== 'absent' && !st.includes('leave') && !isLate && r.punchInTime) {
-        try {
-          if (getIstTimeInfo(r.punchInTime).isLate) {
-            isLate = true;
-          }
-        } catch (e) {}
+      let isLate = false;
+      if (st !== 'absent' && !st.includes('leave') && !isHalfDayArrival) {
+        if (punchInfo) {
+          isLate = Boolean(punchInfo.isLate);
+        } else {
+          isLate = rawSt.includes('late') || rem.includes('late');
+        }
       }
 
       r.isLate = isLate;
+      r.morningStatus = st === 'absent'
+        ? 'Absent'
+        : st.includes('leave')
+          ? 'On Leave'
+          : !r.punchInTime
+            ? 'Not Punched In'
+            : isHalfDayArrival
+              ? 'Half Day'
+              : isLate
+                ? 'Late'
+                : 'On Time';
 
       if (st === 'absent') {
         absentCount++;
       } else if (isLate) {
         lateCount++;
         presentCount++;
-      } else if (st === 'present' || st === 'completed' || st === 'overtime' || st === 'active' || isAutoClosed) {
+      } else if (st === 'present' || st === 'working' || st === 'on break' || st === 'completed' || st === 'overtime' || st === 'active' || isAutoClosed) {
         presentCount++;
       } else if (st.includes('half')) {
         halfDayCount++;

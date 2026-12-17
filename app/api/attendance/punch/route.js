@@ -4,7 +4,7 @@ import { checkAuth } from '../../utils/storageManager.js';
 import { logSecurityEvent } from '../../utils/securityLogger.js';
 import { getIstTimeInfo, formatLocalDate, getMinutesBetween } from '../../utils/istDate.js';
 import { isIosDisabled, isIosRequest, getIosMaintenanceMessage } from '../../../utils/iosBlocker.js';
-import { FULL_DAY_MIN_MINUTES, resolvePunchOutStatus, notifyIncompleteWorkingHours, notifyMissedPunchOutAbsent } from '../../utils/attendanceStatusHelper.js';
+import { FULL_DAY_MIN_MINUTES, resolvePunchInStatus, resolvePunchOutStatus, notifyIncompleteWorkingHours, notifyMissedPunchOutAbsent } from '../../utils/attendanceStatusHelper.js';
 
 // In-memory concurrency locks per employee ID to block double-clicks & duplicate browser tab hits
 const activeLocks = new Set();
@@ -217,7 +217,7 @@ export async function POST(request) {
     connection = await pool.getConnection();
     await connection.beginTransaction();
 
-    const { dateStr, timeIso, isLate: punchInIsLate } = getIstTimeInfo();
+    const { dateStr, timeIso, isLate: punchInIsLate, isHalfDayArrival: punchInIsHalfDay } = getIstTimeInfo();
     const nowIso = timeIso;
     const todayStr = dateStr;
 
@@ -249,9 +249,8 @@ export async function POST(request) {
         }
       }
 
-      // Check if Late: Shift starts 09:30 AM, grace period ends 09:40 AM (calculated via Temporal in IST)
-      const isLate = punchInIsLate;
-      const status = isLate ? 'Late' : 'Present';
+      // Check arrival status: <= 09:40 AM -> Present | 09:41 AM - 01:30 PM -> Late | > 01:30 PM -> Half Day
+      const status = resolvePunchInStatus({ isLate: punchInIsLate, isHalfDayArrival: punchInIsHalfDay });
 
       const recordId = `att_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
 
@@ -425,10 +424,10 @@ export async function POST(request) {
 
       const totalWorkMins = getMinutesBetween(activeRecord.punchInTime, nowIso);
       const netWorkMins = Math.max(0, totalWorkMins - finalBreakMins);
+      const { isHalfDayArrival } = activeRecord.punchInTime ? getIstTimeInfo(activeRecord.punchInTime) : { isHalfDayArrival: false };
 
-      // Determine final status based on net work time
-      // < 4h -> Half Day | 4h - 7h 59m -> Incomplete | 8h - 8h 59m -> Completed | >= 9h -> Overtime
-      const finalStatus = resolvePunchOutStatus(netWorkMins);
+      // Determine final status based on net work time & afternoon half-day arrival
+      const finalStatus = resolvePunchOutStatus(netWorkMins, { isHalfDayArrival });
 
       await connection.execute(
         `UPDATE attendance_records SET 

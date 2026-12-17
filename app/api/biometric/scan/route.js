@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { getPool } from '../../db/db.js';
 import { authenticateBiometricDevice, getOrCreateTelemetry } from '../telemetry.js';
 import { getIstTimeInfo, parseIstMs, getMinutesBetween, formatDurationMinutes } from '../../utils/istDate.js';
-import { resolvePunchOutStatus } from '../../utils/attendanceStatusHelper.js';
+import { resolvePunchInStatus, resolvePunchOutStatus } from '../../utils/attendanceStatusHelper.js';
 
 function firstNameOf(fullName) {
   return (fullName || 'Employee').trim().split(/\s+/)[0].slice(0, 14);
@@ -84,6 +84,7 @@ export async function POST(request) {
     timeFormatted,
     mysqlIstDateTime,
     isLate,
+    isHalfDayArrival,
     nowMs
   } = getIstTimeInfo();
 
@@ -214,11 +215,15 @@ export async function POST(request) {
     // -------------------------------------------------------------
     // PUNCH IN
     // -------------------------------------------------------------
-    const attStatus = isLate ? 'Late' : 'Present';
+    let attStatus = resolvePunchInStatus({ isLate, isHalfDayArrival });
 
     let attRecordId;
     if (todayRecord) {
-      // Re-opening today's record (e.g. returning from break / re-entry)
+      // Re-opening today's record (e.g. returning from break / re-entry): preserve original arrival status
+      if (todayRecord.punchInTime) {
+        const origArrival = getIstTimeInfo(todayRecord.punchInTime);
+        attStatus = resolvePunchInStatus({ isLate: origArrival.isLate, isHalfDayArrival: origArrival.isHalfDayArrival });
+      }
       attRecordId = todayRecord.id;
       await pool.execute(`
         UPDATE attendance_records
@@ -381,7 +386,10 @@ export async function POST(request) {
     const totalOutsideBreakMinutes = Math.max(0, grossShiftMinutes - cumulativeInsideMinutes);
 
     if (targetRecord) {
-      const finalStatus = resolvePunchOutStatus(cumulativeInsideMinutes);
+      const { isHalfDayArrival: initialHalfDay } = targetRecord.punchInTime
+        ? getIstTimeInfo(targetRecord.punchInTime)
+        : { isHalfDayArrival: false };
+      const finalStatus = resolvePunchOutStatus(cumulativeInsideMinutes, { isHalfDayArrival: initialHalfDay });
 
       await pool.execute(`
         UPDATE attendance_records

@@ -96,20 +96,30 @@ export default function AttendanceLogs({ user }) {
       const rem = (r.remarks || '').toLowerCase();
 
       if (statusFilter === 'Late') {
-        let isLate = st !== 'absent' && (Boolean(r.isLate) || st.includes('late') || rem.includes('late'));
-        if (st !== 'absent' && !isLate && r.punchInTime) {
-          try {
-            const pDate = new Date(r.punchInTime);
-            if (pDate.getHours() * 60 + pDate.getMinutes() > 580) { // Punched in after 09:40 AM
-              isLate = true;
-            }
-          } catch(e) {}
+        let isHalfDayArrival = Boolean(r.isHalfDayArrival);
+        let isLate = false;
+        if (st !== 'absent' && !st.includes('leave')) {
+          if (r.punchInTime) {
+            try {
+              const pDate = new Date(r.punchInTime);
+              const totalMins = pDate.getHours() * 60 + pDate.getMinutes();
+              if (totalMins > 810) {
+                isHalfDayArrival = true;
+              } else if (totalMins > 580) {
+                isLate = true;
+              }
+            } catch (e) {}
+          } else {
+            isLate = Boolean(r.isLate) || st.includes('late') || rem.includes('late');
+          }
         }
-        if (!isLate) return false;
+        if (isHalfDayArrival || !isLate) return false;
       } else if (statusFilter === 'Overtime') {
         if (!st.includes('overtime') && !rem.includes('overtime')) return false;
       } else if (statusFilter === 'Half Day') {
         if (!st.includes('half') && !rem.includes('half')) return false;
+      } else if (statusFilter === 'Present') {
+        if (st !== 'present' && st !== 'working' && st !== 'on break' && st !== 'active') return false;
       } else {
         if (st !== statusFilter.toLowerCase()) return false;
       }
@@ -163,22 +173,29 @@ export default function AttendanceLogs({ user }) {
       const st = (r.status || '').toLowerCase().trim();
       const rem = (r.remarks || '').toLowerCase();
 
-      let isLate = st !== 'absent' && (Boolean(r.isLate) || st.includes('late') || rem.includes('late'));
-      if (st !== 'absent' && !isLate && r.punchInTime) {
-        try {
-          const pDate = new Date(r.punchInTime);
-          const hrs = pDate.getHours();
-          const mins = pDate.getMinutes();
-          if (hrs * 60 + mins > 580) { // Punched in after 09:40 AM
-            isLate = true;
-          }
-        } catch (e) {}
+      let isHalfDayArrival = Boolean(r.isHalfDayArrival);
+      let isLate = false;
+      if (st !== 'absent' && !st.includes('leave')) {
+        if (r.punchInTime) {
+          try {
+            const pDate = new Date(r.punchInTime);
+            const totalMins = pDate.getHours() * 60 + pDate.getMinutes();
+            if (totalMins > 810) {
+              isHalfDayArrival = true;
+            } else if (totalMins > 580) {
+              isLate = true;
+            }
+          } catch (e) {}
+        } else {
+          isLate = Boolean(r.isLate) || st.includes('late') || rem.includes('late');
+        }
       }
+      if (isHalfDayArrival) isLate = false;
 
       if (isLate) {
         lateCount++;
         presentCount++;
-      } else if (st === 'present' || st === 'completed' || st === 'overtime' || st === 'active') {
+      } else if (st === 'present' || st === 'working' || st === 'on break' || st === 'completed' || st === 'overtime' || st === 'active') {
         presentCount++;
       }
 
@@ -335,15 +352,21 @@ export default function AttendanceLogs({ user }) {
               <View key={r.id || r.date} style={[styles.recordCard, { backgroundColor: themeColors.cardBg, borderColor: themeColors.border }]}>
                 <View style={styles.recordHeader}>
                   <Text style={[styles.recordDate, { color: themeColors.textPrimary }]}>📆 {r.date}</Text>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    {r.isLate && r.status !== 'Late' && r.status !== 'Absent' && (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    {r.punchInTime && r.status !== 'Absent' && (
                       <View
                         style={[
                           styles.statusBadge,
-                          { backgroundColor: '#fffbeb', borderColor: '#fde68a' },
+                          (r.morningStatus === 'Half Day' || r.isHalfDayArrival)
+                            ? { backgroundColor: '#fdf2f8', borderColor: '#fbcfe8' }
+                            : r.isLate
+                              ? { backgroundColor: '#fffbeb', borderColor: '#fde68a' }
+                              : { backgroundColor: '#ecfdf5', borderColor: '#a7f3d0' },
                         ]}
                       >
-                        <Text style={[styles.statusText, { color: '#d97706' }]}>Late</Text>
+                        <Text style={[styles.statusText, { color: (r.morningStatus === 'Half Day' || r.isHalfDayArrival) ? '#db2777' : r.isLate ? '#d97706' : '#059669' }]}>
+                          {r.morningStatus || (r.isHalfDayArrival ? 'Half Day' : r.isLate ? 'Late' : 'On Time')}
+                        </Text>
                       </View>
                     )}
                     <View
@@ -375,8 +398,10 @@ export default function AttendanceLogs({ user }) {
                     <Text style={[styles.detailValue, { color: themeColors.textPrimary }]}>{r.totalBreakMinutes || 0}m</Text>
                   </View>
                   <View style={styles.detailItem}>
-                    <Text style={[styles.detailLabel, { color: themeColors.textSecondary }]}>NET WORK</Text>
-                    <Text style={[styles.detailValue, { color: '#2563eb', fontWeight: '800' }]}>
+                    <Text style={[styles.detailLabel, { color: themeColors.textSecondary }]}>
+                      {r.isCurrentlyWorking || (r.punchInTime && !r.punchOutTime && r.status !== 'Absent') ? 'CURRENT WORK' : 'NET WORK'}
+                    </Text>
+                    <Text style={[styles.detailValue, { color: r.isCurrentlyWorking || (r.punchInTime && !r.punchOutTime && r.status !== 'Absent') ? '#059669' : '#2563eb', fontWeight: '800' }]}>
                       {r.netWorkHoursFormatted || formatDuration(r.netWorkMinutes)}
                     </Text>
                   </View>

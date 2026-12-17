@@ -70,8 +70,10 @@ export function getIstTimeInfo(input = null) {
   const punchHour = zdt.hour;
   const punchMin = zdt.minute;
   const totalMinutesSinceMidnight = punchHour * 60 + punchMin;
-  // Shift cutoff: 09:40 AM IST
-  const isLate = totalMinutesSinceMidnight > (9 * 60 + 40);
+  // Morning Late cutoff: 09:41 AM – 01:30 PM IST
+  // Afternoon Half Day cutoff: after 01:30 PM IST (> 13:30)
+  const isHalfDayArrival = totalMinutesSinceMidnight > (13 * 60 + 30);
+  const isLate = totalMinutesSinceMidnight > (9 * 60 + 40) && !isHalfDayArrival;
 
   return {
     zonedDateTime: zdt,
@@ -84,6 +86,7 @@ export function getIstTimeInfo(input = null) {
     punchHour,
     punchMin,
     isLate,
+    isHalfDayArrival,
     epochMs: zdt.epochMilliseconds
   };
 }

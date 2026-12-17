@@ -3,7 +3,7 @@ import React, { useState, useEffect } from "react";
 import Swal from "sweetalert2";
 import AttendanceWidget from "./AttendanceWidget";
 import { FiDownload, FiPlus, FiX } from "react-icons/fi";
-import { formatIstTime, getIstTimeInfo } from "../utils/istDate";
+import { formatIstTime, getIstTimeInfo, getMinutesBetween } from "../utils/istDate";
 
 export default function AttendanceTab({ user, mode }) {
   const userDbRole = (user?.dbRole || '').toLowerCase();
@@ -18,6 +18,14 @@ export default function AttendanceTab({ user, mode }) {
   const [records, setRecords] = useState([]);
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setNowTick(Date.now());
+    }, 30000);
+    return () => clearInterval(timer);
+  }, []);
 
   // Filters
   const [filterType, setFilterType] = useState("monthly"); // all | monthly | daily | weekly | yearly | custom
@@ -199,14 +207,15 @@ export default function AttendanceTab({ user, mode }) {
       return;
     }
 
-    const headers = ["Employee ID", "Employee Name", "Date", "Punch In", "Punch Out", "Status", "Work Mins", "Break Mins", "Net Work Mins", "IP Address", "Modified By"];
+    const headers = ["Employee ID", "Employee Name", "Date", "Punch In", "Morning Status", "Punch Out", "Work Status", "Work Mins", "Break Mins", "Net Work Mins", "IP Address", "Modified By"];
     const rows = records.map(r => [
       r.employeeId,
       `"${r.employeeName || ''}"`,
       r.date,
       r.punchInTime ? formatIstTime(r.punchInTime) : '',
+      r.morningStatus || (r.isLate ? 'Late' : (r.status === 'Absent' ? 'Absent' : 'On Time')),
       r.punchOutTime ? formatIstTime(r.punchOutTime) : '',
-      r.isLate && r.status !== 'Late' ? `"${r.status} (Late)"` : r.status,
+      r.status,
       r.totalWorkMinutes,
       r.totalBreakMinutes,
       r.netWorkMinutes,
@@ -299,14 +308,20 @@ export default function AttendanceTab({ user, mode }) {
         autoClosedCount++;
       }
 
-      let isLate = st !== 'absent' && !st.includes('leave') && (Boolean(r.isLate) || st.includes('late') || rem.includes('late'));
-
-      if (st !== 'absent' && !st.includes('leave') && !isLate && r.punchInTime) {
-        try {
-          if (getIstTimeInfo(r.punchInTime).isLate) {
-            isLate = true;
+      let isHalfDayArrival = Boolean(r.isHalfDayArrival);
+      let isLate = false;
+      if (st !== 'absent' && !st.includes('leave')) {
+        if (r.punchInTime) {
+          try {
+            const pInfo = getIstTimeInfo(r.punchInTime);
+            isHalfDayArrival = Boolean(pInfo.isHalfDayArrival);
+            isLate = Boolean(pInfo.isLate) && !isHalfDayArrival;
+          } catch (e) {
+            isLate = !isHalfDayArrival && (Boolean(r.isLate) || st.includes('late') || rem.includes('late'));
           }
-        } catch (e) {}
+        } else {
+          isLate = !isHalfDayArrival && (Boolean(r.isLate) || st.includes('late') || rem.includes('late'));
+        }
       }
 
       if (st === 'absent') {
@@ -314,7 +329,7 @@ export default function AttendanceTab({ user, mode }) {
       } else if (isLate) {
         lateCount++;
         presentCount++;
-      } else if (st === 'present' || st === 'completed' || st === 'overtime' || st === 'active' || isAutoClosed) {
+      } else if (st === 'present' || st === 'working' || st === 'on break' || st === 'completed' || st === 'overtime' || st === 'active' || isAutoClosed) {
         presentCount++;
       } else if (st.includes('half')) {
         halfDayCount++;
@@ -352,17 +367,23 @@ export default function AttendanceTab({ user, mode }) {
       const st = (r.status || "").toLowerCase().trim();
       const rem = (r.remarks || "").toLowerCase();
       const isAutoClosed = (st === 'auto closed' || rem.includes('auto punched-out') || rem.includes('auto closed')) && st !== 'absent';
-      let isLate = st !== 'absent' && !st.includes('leave') && (Boolean(r.isLate) || st.includes('late') || rem.includes('late'));
-      
-      if (st !== 'absent' && !st.includes('leave') && !isLate && r.punchInTime) {
-        try {
-          if (getIstTimeInfo(r.punchInTime).isLate) {
-            isLate = true;
+      let isHalfDayArrival = Boolean(r.isHalfDayArrival);
+      let isLate = false;
+      if (st !== 'absent' && !st.includes('leave')) {
+        if (r.punchInTime) {
+          try {
+            const pInfo = getIstTimeInfo(r.punchInTime);
+            isHalfDayArrival = Boolean(pInfo.isHalfDayArrival);
+            isLate = Boolean(pInfo.isLate) && !isHalfDayArrival;
+          } catch (e) {
+            isLate = !isHalfDayArrival && (Boolean(r.isLate) || st.includes('late') || rem.includes('late'));
           }
-        } catch(e) {}
+        } else {
+          isLate = !isHalfDayArrival && (Boolean(r.isLate) || st.includes('late') || rem.includes('late'));
+        }
       }
 
-      const isPresent = st !== 'absent' && (isLate || st === 'present' || st === 'completed' || st === 'overtime' || st === 'active' || isAutoClosed);
+      const isPresent = st !== 'absent' && (isLate || st === 'present' || st === 'working' || st === 'on break' || st === 'completed' || st === 'overtime' || st === 'active' || isAutoClosed);
       const isHalfDay = st.includes('half');
       const isShortHours = st === 'short hours';
       const isIncomplete = st === 'incomplete';
@@ -1196,35 +1217,76 @@ export default function AttendanceTab({ user, mode }) {
                 <th style={{ padding: "12px 16px", fontSize: "0.75rem", textTransform: "uppercase", color: "var(--text-secondary)" }}>Date</th>
                 {isAdmin && <th style={{ padding: "12px 16px", fontSize: "0.75rem", textTransform: "uppercase", color: "var(--text-secondary)" }}>Employee</th>}
                 <th style={{ padding: "12px 16px", fontSize: "0.75rem", textTransform: "uppercase", color: "var(--text-secondary)" }}>Punch In</th>
+                <th style={{ padding: "12px 16px", fontSize: "0.75rem", textTransform: "uppercase", color: "var(--text-secondary)" }}>Morning Status</th>
                 <th style={{ padding: "12px 16px", fontSize: "0.75rem", textTransform: "uppercase", color: "var(--text-secondary)" }}>Punch Out</th>
                 <th style={{ padding: "12px 16px", fontSize: "0.75rem", textTransform: "uppercase", color: "var(--text-secondary)" }}>Status</th>
                 <th style={{ padding: "12px 16px", fontSize: "0.75rem", textTransform: "uppercase", color: "var(--text-secondary)" }}>Break Time</th>
-                <th style={{ padding: "12px 16px", fontSize: "0.75rem", textTransform: "uppercase", color: "var(--text-secondary)" }}>Net Work Time</th>
+                <th style={{ padding: "12px 16px", fontSize: "0.75rem", textTransform: "uppercase", color: "var(--text-secondary)" }}>Net / Current Work</th>
                 <th style={{ padding: "12px 16px", fontSize: "0.75rem", textTransform: "uppercase", color: "var(--text-secondary)", textAlign: "right" }}>Actions</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={isAdmin ? 8 : 7} style={{ padding: "2.5rem", textAlign: "center", color: "var(--text-secondary)", fontStyle: "italic" }}>
+                  <td colSpan={isAdmin ? 9 : 8} style={{ padding: "2.5rem", textAlign: "center", color: "var(--text-secondary)", fontStyle: "italic" }}>
                     Loading attendance records...
                   </td>
                 </tr>
               ) : filteredRecords.length === 0 ? (
                 <tr>
-                  <td colSpan={isAdmin ? 8 : 7} style={{ padding: "2.5rem", textAlign: "center", color: "var(--text-secondary)", fontStyle: "italic" }}>
+                  <td colSpan={isAdmin ? 9 : 8} style={{ padding: "2.5rem", textAlign: "center", color: "var(--text-secondary)", fontStyle: "italic" }}>
                     No attendance records found for this period.
                   </td>
                 </tr>
               ) : (
                 paginatedRecords.map((r) => {
-                  const _netMins = r.netWorkMinutes || 0;
+                  const rowSt = (r.status || "").toLowerCase().trim();
+                  const rowRem = (r.remarks || "").toLowerCase();
+                  const isActiveWorking = Boolean(r.punchInTime && !r.punchOutTime && rowSt !== "absent" && !rowSt.includes("leave") && !r.isVirtual);
+                  let _netMins = Number(r.netWorkMinutes || 0);
+                  if (isActiveWorking) {
+                    const liveNowIso = getIstTimeInfo(nowTick).timeIso;
+                    const liveTotal = getMinutesBetween(r.punchInTime, liveNowIso);
+                    _netMins = Math.max(0, liveTotal - Number(r.totalBreakMinutes || 0));
+                  }
                   const _netH = Math.floor(_netMins / 60);
                   const _netM = _netMins % 60;
                   const netDisplay = `${_netH}h ${_netM}m`;
                   const isAutoClosedRow = r.status === 'Auto Closed' || (r.remarks && (r.remarks.toLowerCase().includes('auto punched-out') || r.remarks.toLowerCase().includes('auto closed')));
                   const inTimeStr = r.punchInTime ? formatIstTime(r.punchInTime) : '-';
                   const outTimeStr = r.punchOutTime ? formatIstTime(r.punchOutTime) : (r.punchInTime ? 'Active' : '-');
+
+                  let rowIsHalfDayArrival = Boolean(r.isHalfDayArrival);
+                  let rowIsLate = false;
+                  if (rowSt !== "absent" && !rowSt.includes("leave")) {
+                    if (r.punchInTime) {
+                      try {
+                        const pInfo = getIstTimeInfo(r.punchInTime);
+                        rowIsHalfDayArrival = Boolean(pInfo.isHalfDayArrival);
+                        rowIsLate = Boolean(pInfo.isLate) && !rowIsHalfDayArrival;
+                      } catch (e) {
+                        rowIsLate = !rowIsHalfDayArrival && (Boolean(r.isLate) || rowSt.includes("late") || rowRem.includes("late"));
+                      }
+                    } else {
+                      rowIsLate = !rowIsHalfDayArrival && (Boolean(r.isLate) || rowSt.includes("late") || rowRem.includes("late"));
+                    }
+                  }
+                  const morningStatus = r.morningStatus || (
+                    rowSt === "absent"
+                      ? "Absent"
+                      : rowSt.includes("leave")
+                        ? "On Leave"
+                        : !r.punchInTime
+                          ? "Not Punched In"
+                          : rowIsHalfDayArrival
+                            ? "Half Day"
+                            : rowIsLate
+                              ? "Late"
+                              : "On Time"
+                  );
+                  const displayWorkStatus = isActiveWorking && r.status === "Late"
+                    ? (r.breakStatus === "On Break" ? "On Break" : (rowIsHalfDayArrival ? "Half Day" : "Working"))
+                    : r.status;
 
                   return (
                     <tr 
@@ -1275,6 +1337,37 @@ export default function AttendanceTab({ user, mode }) {
                           </a>
                         )}
                       </td>
+                      <td style={{ padding: "14px 16px" }}>
+                        <span
+                          style={{
+                            padding: "4px 10px",
+                            borderRadius: "20px",
+                            fontSize: "0.75rem",
+                            fontWeight: "700",
+                            background:
+                              morningStatus === "On Time" ? "rgba(16, 185, 129, 0.15)" :
+                              morningStatus === "Late" ? "rgba(245, 158, 11, 0.15)" :
+                              morningStatus === "Half Day" ? "rgba(236, 72, 153, 0.15)" :
+                              morningStatus === "On Leave" ? "rgba(59, 130, 246, 0.15)" :
+                              "rgba(239, 68, 68, 0.15)",
+                            color:
+                              morningStatus === "On Time" ? "var(--status-resolved)" :
+                              morningStatus === "Late" ? "#f59e0b" :
+                              morningStatus === "Half Day" ? "#ec4899" :
+                              morningStatus === "On Leave" ? "#60a5fa" :
+                              "var(--status-critical)",
+                            border:
+                              morningStatus === "On Time" ? "1px solid rgba(16, 185, 129, 0.3)" :
+                              morningStatus === "Late" ? "1px solid rgba(245, 158, 11, 0.3)" :
+                              morningStatus === "Half Day" ? "1px solid rgba(236, 72, 153, 0.3)" :
+                              morningStatus === "On Leave" ? "1px solid rgba(59, 130, 246, 0.3)" :
+                              "1px solid rgba(239, 68, 68, 0.3)"
+                          }}
+                          title={morningStatus === "Half Day" ? "Punched in after 01:30 PM IST (Half Day)" : morningStatus === "Late" ? "Punched in between 09:41 AM – 01:30 PM IST" : morningStatus === "On Time" ? "Punched in on or before 09:40 AM IST" : ""}
+                        >
+                          {morningStatus}
+                        </span>
+                      </td>
                       <td style={{ padding: "14px 16px", fontFamily: "monospace" }}>
                         <div>{outTimeStr}</div>
                         {isAutoClosedRow && (
@@ -1305,83 +1398,52 @@ export default function AttendanceTab({ user, mode }) {
                         )}
                       </td>
                     <td style={{ padding: "14px 16px" }}>
-                      {(() => {
-                        const rowSt = (r.status || "").toLowerCase().trim();
-                        const rowRem = (r.remarks || "").toLowerCase();
-                        let rowIsLate = rowSt !== "absent" && !rowSt.includes("leave") && (Boolean(r.isLate) || rowSt.includes("late") || rowRem.includes("late"));
-                        if (rowSt !== "absent" && !rowSt.includes("leave") && !rowIsLate && r.punchInTime) {
-                          try { if (getIstTimeInfo(r.punchInTime).isLate) rowIsLate = true; } catch (e) {}
-                        }
-
-                        if (isAutoClosedRow) {
-                          return (
-                            <>
-                              <span
-                                style={{
-                                  padding: "4px 10px",
-                                  borderRadius: "20px",
-                                  fontSize: "0.75rem",
-                                  fontWeight: "700",
-                                  background: "rgba(249, 115, 22, 0.15)",
-                                  color: "#f97316",
-                                  border: "1px solid rgba(249, 115, 22, 0.35)",
-                                  display: "inline-flex",
-                                  alignItems: "center",
-                                  gap: "4px"
-                                }}
-                              >
-                                Auto Closed
-                              </span>
-                              <span style={{ display: "block", fontSize: "0.7rem", color: "#fb923c", marginTop: "3px", fontWeight: "600" }}>
-                                Forgot Punch-Out
-                              </span>
-                            </>
-                          );
-                        }
-
-                        return (
-                          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "5px" }}>
-                            <span
-                              style={{
-                                padding: "4px 10px",
-                                borderRadius: "20px",
-                                fontSize: "0.75rem",
-                                fontWeight: "700",
-                                background: 
-                                  r.status === "Late" || r.status === "Incomplete" ? "rgba(245, 158, 11, 0.15)" :
-                                  (r.status === "Short Hours" || r.status === "Half Day" || r.status === "Absent") ? "rgba(239, 68, 68, 0.15)" :
-                                  r.status === "Overtime" ? "rgba(139, 92, 246, 0.15)" : "rgba(16, 185, 129, 0.15)",
-                                color:
-                                  r.status === "Late" || r.status === "Incomplete" ? "#f59e0b" :
-                                  (r.status === "Short Hours" || r.status === "Half Day" || r.status === "Absent") ? "var(--status-critical)" :
-                                  r.status === "Overtime" ? "var(--accent-purple)" : "var(--status-resolved)",
-                                border:
-                                  r.status === "Late" || r.status === "Incomplete" ? "1px solid rgba(245, 158, 11, 0.3)" :
-                                  (r.status === "Short Hours" || r.status === "Half Day" || r.status === "Absent") ? "1px solid rgba(239, 68, 68, 0.3)" :
-                                  r.status === "Overtime" ? "1px solid rgba(139, 92, 246, 0.3)" : "1px solid rgba(16, 185, 129, 0.3)"
-                              }}
-                            >
-                              {r.status}
-                            </span>
-                            {rowIsLate && r.status !== "Late" && (
-                              <span
-                                style={{
-                                  padding: "3px 8px",
-                                  borderRadius: "20px",
-                                  fontSize: "0.68rem",
-                                  fontWeight: "700",
-                                  background: "rgba(245, 158, 11, 0.15)",
-                                  color: "#f59e0b",
-                                  border: "1px solid rgba(245, 158, 11, 0.3)"
-                                }}
-                                title="Punched in after 09:40 AM IST"
-                              >
-                                Late
-                              </span>
-                            )}
-                          </div>
-                        );
-                      })()}
+                      {isAutoClosedRow ? (
+                        <>
+                          <span
+                            style={{
+                              padding: "4px 10px",
+                              borderRadius: "20px",
+                              fontSize: "0.75rem",
+                              fontWeight: "700",
+                              background: "rgba(249, 115, 22, 0.15)",
+                              color: "#f97316",
+                              border: "1px solid rgba(249, 115, 22, 0.35)",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: "4px"
+                            }}
+                          >
+                            Auto Closed
+                          </span>
+                          <span style={{ display: "block", fontSize: "0.7rem", color: "#fb923c", marginTop: "3px", fontWeight: "600" }}>
+                            Forgot Punch-Out
+                          </span>
+                        </>
+                      ) : (
+                        <span
+                          style={{
+                            padding: "4px 10px",
+                            borderRadius: "20px",
+                            fontSize: "0.75rem",
+                            fontWeight: "700",
+                            background: 
+                              displayWorkStatus === "Late" || displayWorkStatus === "Incomplete" || displayWorkStatus === "On Break" ? "rgba(245, 158, 11, 0.15)" :
+                              (displayWorkStatus === "Short Hours" || displayWorkStatus === "Half Day" || displayWorkStatus === "Absent") ? "rgba(239, 68, 68, 0.15)" :
+                              displayWorkStatus === "Overtime" ? "rgba(139, 92, 246, 0.15)" : "rgba(16, 185, 129, 0.15)",
+                            color:
+                              displayWorkStatus === "Late" || displayWorkStatus === "Incomplete" || displayWorkStatus === "On Break" ? "#f59e0b" :
+                              (displayWorkStatus === "Short Hours" || displayWorkStatus === "Half Day" || displayWorkStatus === "Absent") ? "var(--status-critical)" :
+                              displayWorkStatus === "Overtime" ? "var(--accent-purple)" : "var(--status-resolved)",
+                            border:
+                              displayWorkStatus === "Late" || displayWorkStatus === "Incomplete" || displayWorkStatus === "On Break" ? "1px solid rgba(245, 158, 11, 0.3)" :
+                              (displayWorkStatus === "Short Hours" || displayWorkStatus === "Half Day" || displayWorkStatus === "Absent") ? "1px solid rgba(239, 68, 68, 0.3)" :
+                              displayWorkStatus === "Overtime" ? "1px solid rgba(139, 92, 246, 0.3)" : "1px solid rgba(16, 185, 129, 0.3)"
+                          }}
+                        >
+                          {displayWorkStatus}
+                        </span>
+                      )}
                       {r.modifiedBy && (
                         <span style={{ display: "block", fontSize: "0.7rem", color: "var(--text-muted)", marginTop: "2px" }}>
                           Modified by {r.modifiedBy}
@@ -1391,8 +1453,13 @@ export default function AttendanceTab({ user, mode }) {
                       <td style={{ padding: "14px 16px", fontFamily: "monospace", color: "var(--text-secondary)" }}>
                         {r.totalBreakMinutes || 0} mins
                       </td>
-                      <td style={{ padding: "14px 16px", fontFamily: "monospace", fontWeight: "700", color: "var(--accent-cyan)" }}>
-                        {netDisplay}
+                      <td style={{ padding: "14px 16px", fontFamily: "monospace", fontWeight: "700", color: isActiveWorking ? "#10b981" : "var(--accent-cyan)" }}>
+                        <div>{netDisplay}</div>
+                        {isActiveWorking && (
+                          <span style={{ display: "inline-block", fontSize: "0.68rem", color: "#10b981", marginTop: "2px", fontWeight: "700" }}>
+                            ● Current Work
+                          </span>
+                        )}
                       </td>
                       <td style={{ padding: "14px 16px", textAlign: "right" }}>
                         {isAdmin && (

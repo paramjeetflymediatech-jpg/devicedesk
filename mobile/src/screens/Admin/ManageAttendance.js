@@ -64,6 +64,9 @@ const AttendanceRecordItem = React.memo(({ item, index, isDark, themeColors, sty
   const netDuration = formatMinutes(item.netWorkMinutes || item.totalWorkMinutes || 0);
   const breakDuration = formatMinutes(item.totalBreakMinutes || 0);
 
+  const isActiveWorking = Boolean(item.punchInTime && !item.punchOutTime && (item.status || '').toLowerCase() !== 'absent');
+  const morningSt = item.morningStatus || (item.isHalfDayArrival ? 'Half Day' : item.isLate ? 'Late' : (item.punchInTime ? 'On Time' : 'Absent'));
+
   return (
     <View style={styles.recordCard}>
       <View style={styles.cardHeader}>
@@ -73,10 +76,21 @@ const AttendanceRecordItem = React.memo(({ item, index, isDark, themeColors, sty
             ID: {item.employeeId} · {item.department || 'Staff'} · {item.date}
           </Text>
         </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          {item.isLate && item.status !== 'Late' && item.status !== 'Absent' && (
-            <View style={[styles.statusBadge, { backgroundColor: '#f59e0b22', borderColor: '#f59e0b' }]}>
-              <Text style={[styles.statusBadgeText, { color: '#f59e0b' }]}>Late</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          {item.punchInTime && (item.status || '').toLowerCase() !== 'absent' && (
+            <View
+              style={[
+                styles.statusBadge,
+                morningSt === 'Half Day'
+                  ? { backgroundColor: '#ec489922', borderColor: '#ec4899' }
+                  : morningSt === 'Late'
+                    ? { backgroundColor: '#f59e0b22', borderColor: '#f59e0b' }
+                    : { backgroundColor: '#10b98122', borderColor: '#10b981' },
+              ]}
+            >
+              <Text style={[styles.statusBadgeText, { color: morningSt === 'Half Day' ? '#ec4899' : morningSt === 'Late' ? '#f59e0b' : '#10b981' }]}>
+                {morningSt}
+              </Text>
             </View>
           )}
           <View style={[styles.statusBadge, { backgroundColor: `${stColor}22`, borderColor: stColor }]}>
@@ -93,11 +107,11 @@ const AttendanceRecordItem = React.memo(({ item, index, isDark, themeColors, sty
         </View>
         <View style={styles.timingBox}>
           <Text style={styles.timingLabel}>Punch Out</Text>
-          <Text style={styles.timingVal}>{outTime}</Text>
+          <Text style={styles.timingVal}>{isActiveWorking ? 'Active' : outTime}</Text>
         </View>
         <View style={styles.timingBox}>
-          <Text style={styles.timingLabel}>Net Work</Text>
-          <Text style={[styles.timingVal, { color: '#3b82f6', fontWeight: '800' }]}>{netDuration}</Text>
+          <Text style={styles.timingLabel}>{isActiveWorking ? 'Current Work' : 'Net Work'}</Text>
+          <Text style={[styles.timingVal, { color: isActiveWorking ? '#10b981' : '#3b82f6', fontWeight: '800' }]}>{netDuration}</Text>
         </View>
         <View style={styles.timingBox}>
           <Text style={styles.timingLabel}>Break</Text>
@@ -395,16 +409,24 @@ export default function ManageAttendance({ currentUser, onBack }) {
         const rem = (r.remarks || '').toLowerCase();
 
         if (statusFilter === 'Late') {
-          let isLate = st !== 'absent' && (Boolean(r.isLate) || st.includes('late') || rem.includes('late'));
-          if (st !== 'absent' && !isLate && r.punchInTime) {
-            try {
-              const inDate = new Date(r.punchInTime);
-              const inHours = inDate.getHours();
-              const inMins = inDate.getMinutes();
-              if (inHours > 9 || (inHours === 9 && inMins > 40)) isLate = true;
-            } catch (e) {}
+          let isHalfDayArrival = Boolean(r.isHalfDayArrival);
+          let isLate = false;
+          if (st !== 'absent' && !st.includes('leave')) {
+            if (r.punchInTime) {
+              try {
+                const inDate = new Date(r.punchInTime);
+                const totalMins = inDate.getHours() * 60 + inDate.getMinutes();
+                if (totalMins > 810) {
+                  isHalfDayArrival = true;
+                } else if (totalMins > 580) {
+                  isLate = true;
+                }
+              } catch (e) {}
+            } else {
+              isLate = Boolean(r.isLate) || st.includes('late') || rem.includes('late');
+            }
           }
-          if (!isLate) return false;
+          if (isHalfDayArrival || !isLate) return false;
         } else if (statusFilter === 'Short Hours') {
           if (st !== 'short hours') return false;
         } else if (statusFilter === 'Half Day') {
@@ -414,7 +436,7 @@ export default function ManageAttendance({ currentUser, onBack }) {
         } else if (statusFilter === 'Absent') {
           if (!st.includes('absent')) return false;
         } else if (statusFilter === 'Present') {
-          if (!st.includes('present') && !st.includes('completed') && !st.includes('overtime')) return false;
+          if (!st.includes('present') && !st.includes('working') && !st.includes('on break') && !st.includes('completed') && !st.includes('overtime')) return false;
         } else if (statusFilter === 'Leave') {
           if (!st.includes('leave')) return false;
         }
@@ -462,20 +484,29 @@ export default function ManageAttendance({ currentUser, onBack }) {
       const st = (r.status || '').toLowerCase().trim();
       const rem = (r.remarks || '').toLowerCase();
 
-      let isLate = st !== 'absent' && (Boolean(r.isLate) || st.includes('late') || rem.includes('late'));
-      if (st !== 'absent' && !isLate && r.punchInTime) {
-        try {
-          const inDate = new Date(r.punchInTime);
-          const inHours = inDate.getHours();
-          const inMins = inDate.getMinutes();
-          if (inHours > 9 || (inHours === 9 && inMins > 40)) isLate = true;
-        } catch (e) {}
+      let isHalfDayArrival = Boolean(r.isHalfDayArrival);
+      let isLate = false;
+      if (st !== 'absent' && !st.includes('leave')) {
+        if (r.punchInTime) {
+          try {
+            const inDate = new Date(r.punchInTime);
+            const totalMins = inDate.getHours() * 60 + inDate.getMinutes();
+            if (totalMins > 810) {
+              isHalfDayArrival = true;
+            } else if (totalMins > 580) {
+              isLate = true;
+            }
+          } catch (e) {}
+        } else {
+          isLate = Boolean(r.isLate) || st.includes('late') || rem.includes('late');
+        }
       }
+      if (isHalfDayArrival) isLate = false;
 
       if (isLate) lateCount++;
       if (st.includes('half')) halfDayCount++;
       if (st.includes('absent')) absentCount++;
-      if (st.includes('present') || st.includes('completed')) presentCount++;
+      if (st.includes('present') || st.includes('working') || st.includes('on break') || st.includes('completed')) presentCount++;
     });
 
     const totalHours = (totalNetMinutes / 60).toFixed(1);
