@@ -680,7 +680,7 @@ export default function CandidateDashboardScreen({ user, onLogout }) {
 
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: '#0f172a' }]} edges={['top']}>
-      <StatusBar barStyle="light-content" backgroundColor="#0f172a" />
+      <StatusBar barStyle="light-content" />
       
       {/* Sleek Top Navigation Bar */}
       <View style={styles.topNavbar}>

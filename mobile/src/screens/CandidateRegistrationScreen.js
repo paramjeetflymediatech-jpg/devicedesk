@@ -197,7 +197,7 @@ Reason for Leaving: ${form.why_left}`;
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: themeColors.background }]}>
-      <StatusBar barStyle="light-content" backgroundColor="#0f172a" />
+      <StatusBar barStyle="light-content" />
       <View style={[styles.header, { backgroundColor: '#0f172a', paddingTop: Platform.OS === 'android' ? 20 : 10 }]}>
         <View style={styles.headerTopRow}>
           <TouchableOpacity 
