@@ -41,6 +41,8 @@ import ManageProjects from './ManageProjects';
 import ManageClientRequests from './ManageClientRequests';
 import ManageManagementOverview from './ManageManagementOverview';
 import ManageClientNotes from './ManageClientNotes';
+import ManageGrievances from './ManageGrievances';
+import ManageBiometric from './ManageBiometric';
 import LeaderDashboard from '../Leader/LeaderDashboard';
 import ChatScreen from '../ChatScreen';
 
@@ -82,8 +84,10 @@ export default function AdminDashboard({ user, onLogout, onSwitchToEmployee, onS
 
   const isSuperAdmin =
     isAdminUser ||
-    (user?.role || '').toLowerCase().includes('admin') ||
-    (user?.role || '').toLowerCase().includes('superadmin');
+    (!user?.dbRole && (
+      (user?.role || '').toLowerCase().includes('admin') ||
+      (user?.role || '').toLowerCase().includes('superadmin')
+    ));
 
   const isITSupport = !isAdminUser && (
     dbRoleStr === 'it support' ||
@@ -126,7 +130,13 @@ export default function AdminDashboard({ user, onLogout, onSwitchToEmployee, onS
 
   const isDnsManager = !isAdminUser && (dbRoleStr === 'dns manager' || dbRoleStr.includes('dns') || deptStr.includes('dns'));
 
-  const isTeamLeader = !isSuperAdmin && (dbRoleStr === 'team leader' || dbRoleStr === 'leader' || dbRoleStr.includes('leader') || user?.isLeader);
+  const isTeamLeader =
+    dbRoleStr === 'team leader' ||
+    dbRoleStr === 'tl' ||
+    dbRoleStr === 'team lead' ||
+    dbRoleStr === 'team_lead' ||
+    dbRoleStr === 'leader' ||
+    Boolean(user?.isLeader);
 
   const isMarketingRole = isAdminUser || dbRoleStr.includes('marketing') || deptStr.includes('marketing');
 
@@ -281,36 +291,68 @@ export default function AdminDashboard({ user, onLogout, onSwitchToEmployee, onS
       )}
 
       {/* Quick Access: Attendance & Leaves Management (Admin & HR) */}
-      {(isAdminUser || isHRUser) && (
-        <View style={{ flexDirection: 'row', gap: 12, marginBottom: 16 }}>
-          <TouchableOpacity
-            style={[styles.quickCardHalf, { backgroundColor: isDark ? '#1e293b' : '#eff6ff', borderColor: isDark ? '#334155' : '#bfdbfe' }]}
-            onPress={() => setActiveTab('attendance')}
-            activeOpacity={0.8}
-          >
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Text style={{ fontSize: 20 }}>📋</Text>
-              <View style={{ flex: 1 }}>
-                <Text style={{ fontSize: 13, fontWeight: '700', color: themeColors.textPrimary }}>Attendance</Text>
-                <Text style={{ fontSize: 10.5, color: themeColors.textSecondary }}>View daily punch logs</Text>
+      {(isAdminUser || isHRUser) && !isITSupport && (
+        <>
+          <View style={{ flexDirection: 'row', gap: 12, marginBottom: 12 }}>
+            <TouchableOpacity
+              style={[styles.quickCardHalf, { backgroundColor: isDark ? '#1e293b' : '#eff6ff', borderColor: isDark ? '#334155' : '#bfdbfe' }]}
+              onPress={() => setActiveTab('attendance')}
+              activeOpacity={0.8}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Text style={{ fontSize: 20 }}>📋</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: themeColors.textPrimary }}>Attendance</Text>
+                  <Text style={{ fontSize: 10.5, color: themeColors.textSecondary }}>View daily punch logs</Text>
+                </View>
               </View>
-            </View>
-          </TouchableOpacity>
+            </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[styles.quickCardHalf, { backgroundColor: isDark ? '#1e293b' : '#f0fdf4', borderColor: isDark ? '#334155' : '#bbf7d0' }]}
-            onPress={() => setActiveTab('leaves')}
-            activeOpacity={0.8}
-          >
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Text style={{ fontSize: 20 }}>🌴</Text>
-              <View style={{ flex: 1 }}>
-                <Text style={{ fontSize: 13, fontWeight: '700', color: themeColors.textPrimary }}>Leave Requests</Text>
-                <Text style={{ fontSize: 10.5, color: themeColors.textSecondary }}>Approve/reject leaves</Text>
+            <TouchableOpacity
+              style={[styles.quickCardHalf, { backgroundColor: isDark ? '#1e293b' : '#f0fdf4', borderColor: isDark ? '#334155' : '#bbf7d0' }]}
+              onPress={() => setActiveTab('leaves')}
+              activeOpacity={0.8}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Text style={{ fontSize: 20 }}>🌴</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: themeColors.textPrimary }}>Leave Requests</Text>
+                  <Text style={{ fontSize: 10.5, color: themeColors.textSecondary }}>Approve/reject leaves</Text>
+                </View>
               </View>
-            </View>
-          </TouchableOpacity>
-        </View>
+            </TouchableOpacity>
+          </View>
+
+          <View style={{ flexDirection: 'row', gap: 12, marginBottom: 16 }}>
+            <TouchableOpacity
+              style={[styles.quickCardHalf, { backgroundColor: isDark ? '#1e293b' : '#f5f3ff', borderColor: isDark ? '#334155' : '#ddd6fe' }]}
+              onPress={() => setActiveTab('biometric')}
+              activeOpacity={0.8}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Text style={{ fontSize: 20 }}>👆</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: themeColors.textPrimary }}>Current Attendance</Text>
+                  <Text style={{ fontSize: 10.5, color: themeColors.textSecondary }}>ESP32 biometric logs</Text>
+                </View>
+              </View>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.quickCardHalf, { backgroundColor: isDark ? '#1e293b' : '#fff1f2', borderColor: isDark ? '#334155' : '#fecdd3' }]}
+              onPress={() => setActiveTab('grievances')}
+              activeOpacity={0.8}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Text style={{ fontSize: 20 }}>⚖️</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: themeColors.textPrimary }}>Grievances</Text>
+                  <Text style={{ fontSize: 10.5, color: themeColors.textSecondary }}>Confidential HR desk</Text>
+                </View>
+              </View>
+            </TouchableOpacity>
+          </View>
+        </>
       )}
 
       {/* Domain & DNS Management Quick Link (Admin & DNS Manager) */}
@@ -443,11 +485,17 @@ export default function AdminDashboard({ user, onLogout, onSwitchToEmployee, onS
         </TouchableOpacity>
       )}
 
-      {/* Team Leader Portal Quick Link (Team Leader only, hidden for Superadmin) */}
-      {!isSuperAdmin && isTeamLeader && (
+      {/* Team Leader Portal Quick Link (Team Leaders only) */}
+      {(onSwitchToLeader || isTeamLeader) && (
         <TouchableOpacity
           style={[styles.marketingCardBanner, { backgroundColor: isDark ? '#1e1b4b22' : '#f5f3ff', borderColor: '#7c3aed', marginBottom: 16 }]}
-          onPress={() => setActiveTab('leader')}
+          onPress={() => {
+            if (onSwitchToLeader) {
+              onSwitchToLeader();
+            } else {
+              setActiveTab('leader');
+            }
+          }}
           activeOpacity={0.8}
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -694,8 +742,8 @@ export default function AdminDashboard({ user, onLogout, onSwitchToEmployee, onS
   };
 
   const renderContent = () => {
-    // Restrict IT Support / Engineers from accessing administrative sections
-    if (isITSupport && ['employees', 'history', 'departments', 'tasks'].includes(activeTab)) {
+    // Restrict IT Support / Engineers from accessing administrative, grievance & biometric sections
+    if (isITSupport && ['employees', 'history', 'departments', 'tasks', 'grievances', 'biometric'].includes(activeTab)) {
       return renderOverview();
     }
 
@@ -729,6 +777,10 @@ export default function AdminDashboard({ user, onLogout, onSwitchToEmployee, onS
             }}
           />
         );
+      case 'grievances':
+        return <ManageGrievances currentUser={user} onBack={() => setActiveTab(defaultTab)} />;
+      case 'biometric':
+        return <ManageBiometric onBack={() => setActiveTab(defaultTab)} />;
       case 'leader':
         return <LeaderDashboard user={user} onNavigateBack={() => setActiveTab(defaultTab)} onLogout={onLogout} />;
       case 'marketing':
@@ -779,7 +831,8 @@ export default function AdminDashboard({ user, onLogout, onSwitchToEmployee, onS
       <LeaderDashboard
         user={user}
         onLogout={onLogout}
-        onSwitchToEmployee={() => setActiveTab('overview')}
+        onSwitchToAdmin={() => setActiveTab(defaultTab)}
+        onSwitchToEmployee={onSwitchToEmployee}
       />
     );
   }
@@ -807,7 +860,43 @@ export default function AdminDashboard({ user, onLogout, onSwitchToEmployee, onS
             </Text>
           </View>
         </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          {(onSwitchToLeader || isTeamLeader) && (
+            <TouchableOpacity
+              onPress={() => {
+                if (onSwitchToLeader) {
+                  onSwitchToLeader();
+                } else {
+                  setActiveTab('leader');
+                }
+              }}
+              activeOpacity={0.8}
+              style={[
+                styles.employeeSwitchPill,
+                {
+                  backgroundColor: isDark ? 'rgba(124, 58, 237, 0.2)' : '#f5f3ff',
+                  borderColor: isDark ? '#7c3aed' : '#ddd6fe',
+                },
+              ]}
+            >
+              <Text style={{ fontSize: 12 }}>👔</Text>
+              <Text style={[styles.employeeSwitchPillText, { color: isDark ? '#c4b5fd' : '#6d28d9' }]}>TL Portal</Text>
+            </TouchableOpacity>
+          )}
+          <TouchableOpacity
+            onPress={toggleTheme}
+            activeOpacity={0.7}
+            style={[
+              styles.employeeSwitchPill,
+              {
+                paddingHorizontal: 8,
+                backgroundColor: isDark ? '#1e293b' : '#f1f5f9',
+                borderColor: themeColors.border,
+              },
+            ]}
+          >
+            <AppIcon name={isDark ? 'sun' : 'moon'} size={15} color={isDark ? '#f59e0b' : '#64748b'} />
+          </TouchableOpacity>
           <TouchableOpacity
             style={styles.logoutBtn}
             onPress={() => {
@@ -1054,7 +1143,7 @@ export default function AdminDashboard({ user, onLogout, onSwitchToEmployee, onS
               )}
 
               {/* Global Attendance - Admin, HR */}
-              {(isAdminUser ) && (
+              {(isAdminUser || isHRUser) && (
                 <TouchableOpacity
                   style={[
                     styles.drawerItem,
@@ -1067,8 +1156,22 @@ export default function AdminDashboard({ user, onLogout, onSwitchToEmployee, onS
                 </TouchableOpacity>
               )}
 
+              {/* Current Attendance & Biometric - Admin, HR (strictly hidden for IT Support) */}
+              {(isAdminUser || isHRUser) && !isITSupport && (
+                <TouchableOpacity
+                  style={[
+                    styles.drawerItem,
+                    activeTab === 'biometric' && [styles.drawerItemActive, { backgroundColor: themeColors.drawerItemActive, borderColor: themeColors.drawerItemActiveBorder }]
+                  ]}
+                  onPress={() => { setActiveTab('biometric'); setIsDrawerOpen(false); }}
+                >
+                  <Text style={styles.drawerItemIcon}>👆</Text>
+                  <Text style={[styles.drawerItemLabel, { color: themeColors.drawerItemText }]}>Current Attendance (Biometric)</Text>
+                </TouchableOpacity>
+              )}
+
               {/* Leave Applications - Admin, HR */}
-              {(isAdminUser ) && (
+              {(isAdminUser || isHRUser) && (
                 <TouchableOpacity
                   style={[
                     styles.drawerItem,
@@ -1081,8 +1184,22 @@ export default function AdminDashboard({ user, onLogout, onSwitchToEmployee, onS
                 </TouchableOpacity>
               )}
 
+              {/* Workplace Grievances - Admin, HR (strictly hidden for IT Support) */}
+              {(isAdminUser || isHRUser) && !isITSupport && (
+                <TouchableOpacity
+                  style={[
+                    styles.drawerItem,
+                    activeTab === 'grievances' && [styles.drawerItemActive, { backgroundColor: themeColors.drawerItemActive, borderColor: themeColors.drawerItemActiveBorder }]
+                  ]}
+                  onPress={() => { setActiveTab('grievances'); setIsDrawerOpen(false); }}
+                >
+                  <Text style={styles.drawerItemIcon}>⚖️</Text>
+                  <Text style={[styles.drawerItemLabel, { color: themeColors.drawerItemText }]}>Workplace Grievances</Text>
+                </TouchableOpacity>
+              )}
+
               {/* Candidate Pool & Tests - Admin, HR */}
-              {(isAdminUser ) && (
+              {(isAdminUser || isHRUser) && (
                 <TouchableOpacity
                   style={[
                     styles.drawerItem,
@@ -1139,8 +1256,8 @@ export default function AdminDashboard({ user, onLogout, onSwitchToEmployee, onS
                 </TouchableOpacity>
               )}
 
-              {/* Team Leader Portal - Only for Team Leaders who are not pure SuperAdmins */}
-              {!isSuperAdmin && isTeamLeader && (
+              {/* Team Leader Portal - Team Leaders only */}
+              {(onSwitchToLeader || isTeamLeader) && (
                 <View style={{ paddingHorizontal: 16, marginBottom: 12, marginTop: 16 }}>
                   <View style={{ padding: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: isDark ? 'rgba(37, 99, 235, 0.1)' : 'rgba(37, 99, 235, 0.05)', borderRadius: 12, borderWidth: 1, borderColor: isDark ? 'rgba(37, 99, 235, 0.3)' : 'rgba(37, 99, 235, 0.2)' }}>
                     <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -1150,8 +1267,12 @@ export default function AdminDashboard({ user, onLogout, onSwitchToEmployee, onS
                     <Switch
                       value={activeTab === 'leader'}
                       onValueChange={(val) => {
-                        setActiveTab(val ? 'leader' : defaultTab);
                         setIsDrawerOpen(false);
+                        if (val && onSwitchToLeader) {
+                          onSwitchToLeader();
+                        } else {
+                          setActiveTab(val ? 'leader' : defaultTab);
+                        }
                       }}
                       trackColor={{ false: '#cbd5e1', true: '#93c5fd' }}
                       thumbColor={activeTab === 'leader' ? '#3b82f6' : '#f8fafc'}

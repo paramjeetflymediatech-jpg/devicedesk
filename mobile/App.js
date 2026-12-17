@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { StatusBar, StyleSheet, View, Text, Platform, ActivityIndicator } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { loadCache, syncWithServer, subscribe } from './src/store/store';
+import { loadCache, syncWithServer, subscribe, getEmployees } from './src/store/store';
 import LoginScreen from './src/screens/LoginScreen';
 import ForgotPasswordScreen from './src/screens/ForgotPasswordScreen';
 import WelcomeScreen from './src/screens/WelcomeScreen';
@@ -24,7 +24,7 @@ import { sweetAlertRef, sweetAlert } from './src/utils/sweetAlert';
 
 import { ThemeProvider, useTheme } from './src/utils/ThemeContext';
 
-export function parseUserRoles(userObj) {
+export function parseUserRoles(userObj, employeesList = []) {
   if (!userObj) {
     return {
       isLeader: false,
@@ -99,10 +99,11 @@ export function parseUserRoles(userObj) {
     dbRoleLower === 'tl' ||
     dbRoleLower === 'team lead' ||
     dbRoleLower === 'team_lead' ||
-    dbRoleLower.includes('leader') ||
+    dbRoleLower === 'leader' ||
     roleLower === 'team leader' ||
     roleLower === 'tl' ||
-    roleLower.includes('leader') ||
+    roleLower === 'team lead' ||
+    roleLower === 'team_lead' ||
     Boolean(userObj.isLeader);
 
   const isITDepartment = isITDept(deptLower) || isITRole(dbRoleLower) || isITRole(roleLower);
@@ -167,7 +168,43 @@ function MainAppContent() {
   const [currentScreen, setCurrentScreen] = useState('welcome'); // welcome, login, forgot, admin, employee, client, leader
   const [currentUser, setCurrentUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [employeesSnapshot, setEmployeesSnapshot] = useState(() => getEmployees());
   const { themeColors } = useTheme();
+
+  useEffect(() => {
+    const unsubscribe = subscribe(() => {
+      const latestEmployees = getEmployees();
+      setEmployeesSnapshot(latestEmployees);
+      setCurrentUser((prevUser) => {
+        if (!prevUser || !prevUser.id || !Array.isArray(latestEmployees)) return prevUser;
+        const matched = latestEmployees.find((e) => String(e.id) === String(prevUser.id));
+        if (!matched) return prevUser;
+        const nextDbRole = matched.role || prevUser.dbRole;
+        const nextDept = matched.department !== undefined ? matched.department : prevUser.department;
+        const nextStatus = matched.status || prevUser.status || 'Active';
+        const nextLimit = matched.ticketLimit !== undefined ? matched.ticketLimit : prevUser.ticketLimit;
+        if (
+          nextDbRole === prevUser.dbRole &&
+          nextDept === prevUser.department &&
+          nextStatus === prevUser.status &&
+          nextLimit === prevUser.ticketLimit
+        ) {
+          return prevUser;
+        }
+        const refreshed = {
+          ...prevUser,
+          name: matched.name || prevUser.name,
+          dbRole: nextDbRole,
+          department: nextDept,
+          status: nextStatus,
+          ticketLimit: nextLimit,
+        };
+        AsyncStorage.setItem('@currentUser', JSON.stringify(refreshed)).catch(() => {});
+        return refreshed;
+      });
+    });
+    return () => unsubscribe();
+  }, []);
 
   useEffect(() => {
     async function initApp() {
@@ -208,7 +245,7 @@ function MainAppContent() {
               console.warn('Socket initialization error on startup:', sockErr);
             }
 
-            const roles = parseUserRoles(userObj);
+            const roles = parseUserRoles(userObj, getEmployees());
 
             if (roles.isLeader) {
               setCurrentScreen('leader');
@@ -300,7 +337,7 @@ function MainAppContent() {
       console.warn('Device token registration failed on login (non-fatal):', tokenErr);
     }
 
-    const roles = parseUserRoles(userObj);
+    const roles = parseUserRoles(userObj, getEmployees());
 
     if (roles.isLeader) {
       setCurrentScreen('leader');
@@ -366,7 +403,7 @@ function MainAppContent() {
       isITTeamLeader,
       isPureAdmin,
       isAdmin,
-    } = parseUserRoles(currentUser);
+    } = parseUserRoles(currentUser, employeesSnapshot);
 
     switch (currentScreen) {
       case 'welcome':

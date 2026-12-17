@@ -1939,5 +1939,96 @@ export async function createProjectApi(projectData) {
   }
 }
 
+// ==========================================
+// WORKPLACE GRIEVANCES APIS
+// ==========================================
+
+export async function fetchGrievancesApi({ employeeId, role, status, severity, category } = {}) {
+  const params = new URLSearchParams();
+  if (employeeId) params.set('employee_id', employeeId);
+  if (role) params.set('role', role);
+  if (status && status !== 'ALL') params.set('status', status);
+  if (severity && severity !== 'ALL') params.set('severity', severity);
+  if (category && category !== 'ALL') params.set('category', category);
+  const qs = params.toString();
+  const url = `${currentApiUrl}/api/grievances${qs ? `?${qs}` : ''}`;
+  try {
+    const headers = await getAuthHeaders();
+    const response = await fetch(url, { method: 'GET', headers });
+    return await response.json();
+  } catch (err) {
+    console.error(`Fetch grievances failed at ${url}:`, err);
+    throw err;
+  }
+}
+
+export async function submitGrievanceApi(payload) {
+  const url = `${currentApiUrl}/api/grievances`;
+  try {
+    const authHeaders = await getAuthHeaders();
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { ...authHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    return await response.json();
+  } catch (err) {
+    console.error(`Submit grievance failed at ${url}:`, err);
+    throw err;
+  }
+}
+
+export async function updateGrievanceApi(id, payload) {
+  const url = `${currentApiUrl}/api/grievances/${encodeURIComponent(id)}`;
+  try {
+    const authHeaders = await getAuthHeaders();
+    const response = await fetch(url, {
+      method: 'PATCH',
+      headers: { ...authHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    return await response.json();
+  } catch (err) {
+    console.error(`Update grievance failed at ${url}:`, err);
+    throw err;
+  }
+}
+
+export async function deleteGrievanceApi(id) {
+  const url = `${currentApiUrl}/api/grievances/${encodeURIComponent(id)}`;
+  try {
+    const headers = await getAuthHeaders();
+    const response = await fetch(url, { method: 'DELETE', headers });
+    return await response.json();
+  } catch (err) {
+    console.error(`Delete grievance failed at ${url}:`, err);
+    throw err;
+  }
+}
+
+// ==========================================
+// ESP32 BIOMETRIC / CURRENT ATTENDANCE APIS
+// ==========================================
+
+export async function fetchBiometricStatusApi(paramsObj = {}) {
+  const params = new URLSearchParams();
+  Object.entries(paramsObj || {}).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && String(v).trim() !== '') {
+      params.set(k, String(v));
+    }
+  });
+  const qs = params.toString();
+  const url = `${currentApiUrl}/api/biometric/status${qs ? `?${qs}` : ''}`;
+  try {
+    const headers = await getAuthHeaders();
+    const response = await fetch(url, { method: 'GET', headers });
+    return await response.json();
+  } catch (err) {
+    console.error(`Fetch biometric status failed at ${url}:`, err);
+    throw err;
+  }
+}
+
+
 
 

@@ -38,6 +38,7 @@ import AttendanceWidget from '../../components/AttendanceWidget';
 import AttendanceLogs from './AttendanceLogs';
 import MarketingFieldScreen from '../Marketing/MarketingFieldScreen';
 import EODSubmission from './EODSubmission';
+import EmployeeGrievances from './EmployeeGrievances';
 import AppIcon from '../../components/AppIcon';
 import CalendarPickerModal from '../../components/CalendarPickerModal';
 import DocumentViewerModal from '../../components/DocumentViewerModal';
@@ -553,6 +554,8 @@ export default function EmployeeDashboard({ user, onLogout, onSwitchToLeader, on
         return <MarketingFieldScreen user={user} onBack={() => setActiveTab('overview')} />;
       case 'eod':
         return <EODSubmission currentUser={user} onBack={() => setActiveTab('overview')} />;
+      case 'grievance':
+        return <EmployeeGrievances user={user} onBack={() => setActiveTab('overview')} />;
       case 'tasks':
         return <EmployeeTasks currentUser={user} />;
       case 'attendance':
@@ -1455,7 +1458,45 @@ export default function EmployeeDashboard({ user, onLogout, onSwitchToLeader, on
           </View>
         </View>
 
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          {onSwitchToLeader && (
+            <TouchableOpacity
+              onPress={onSwitchToLeader}
+              activeOpacity={0.8}
+              style={{
+                paddingHorizontal: 9,
+                paddingVertical: 7,
+                borderRadius: 10,
+                backgroundColor: '#2563eb',
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 4,
+              }}
+            >
+              <Text style={{ fontSize: 12 }}>👔</Text>
+              <Text style={{ color: '#ffffff', fontSize: 11.5, fontWeight: '800' }}>Leader</Text>
+            </TouchableOpacity>
+          )}
+          {!onSwitchToLeader && onSwitchToAdmin && (
+            <TouchableOpacity
+              onPress={onSwitchToAdmin}
+              activeOpacity={0.8}
+              style={{
+                paddingHorizontal: 9,
+                paddingVertical: 7,
+                borderRadius: 10,
+                backgroundColor: isHRUser ? '#db2777' : isITUser ? '#0891b2' : '#2563eb',
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 4,
+              }}
+            >
+              <Text style={{ fontSize: 12 }}>{isHRUser ? '💼' : isITUser ? '💻' : '🛡️'}</Text>
+              <Text style={{ color: '#ffffff', fontSize: 11.5, fontWeight: '800' }}>
+                {isHRUser ? 'HR' : isITUser ? 'IT' : 'Admin'}
+              </Text>
+            </TouchableOpacity>
+          )}
           {/* Quick Theme Switcher Button */}
           <TouchableOpacity
             style={[styles.headerIconBtn, { backgroundColor: isDark ? '#141418' : '#f1f5f9', borderColor: themeColors.border }]}
@@ -1482,36 +1523,8 @@ export default function EmployeeDashboard({ user, onLogout, onSwitchToLeader, on
         </View>
       </View>
 
-      {/* Return Switcher Banner (HR, Team Leader, or Admin/IT) */}
-      {onSwitchToAdmin && isHRUser ? (
-        <TouchableOpacity
-          style={[
-            styles.leaderSwitchBanner,
-            {
-              backgroundColor: isDark ? '#1e293b' : '#fdf2f8',
-              borderBottomColor: isDark ? '#831843' : '#fbcfe8',
-            },
-          ]}
-          onPress={onSwitchToAdmin}
-          activeOpacity={0.8}
-        >
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
-            <Text style={{ fontSize: 16 }}>💼</Text>
-            <View style={{ flex: 1 }}>
-              <Text style={{ fontSize: 13, fontWeight: '700', color: isDark ? '#f472b6' : '#be185d' }}>
-                HR Portal Mode
-              </Text>
-              <Text style={{ fontSize: 11, color: isDark ? '#94a3b8' : '#64748b' }} numberOfLines={1}>
-                You are currently viewing your Employee Portal
-              </Text>
-            </View>
-          </View>
-          <View style={[styles.leaderSwitchBtnPill, { backgroundColor: '#db2777' }]}>
-            <Text style={styles.leaderSwitchBtnPillText}>HR Portal</Text>
-            <AppIcon name="arrow-right" size={12} color="#ffffff" />
-          </View>
-        </TouchableOpacity>
-      ) : onSwitchToLeader ? (
+      {/* Return Switcher Banner(s) (Team Leader, HR, or Admin/IT) */}
+      {onSwitchToLeader && (
         <TouchableOpacity
           style={[
             styles.leaderSwitchBanner,
@@ -1530,7 +1543,7 @@ export default function EmployeeDashboard({ user, onLogout, onSwitchToLeader, on
                 Team Leader Mode
               </Text>
               <Text style={{ fontSize: 11, color: isDark ? '#94a3b8' : '#64748b' }} numberOfLines={1}>
-                You are currently viewing your Employee Portal
+                Switch to Team Leader Portal & Team Oversight
               </Text>
             </View>
           </View>
@@ -1539,37 +1552,38 @@ export default function EmployeeDashboard({ user, onLogout, onSwitchToLeader, on
             <AppIcon name="arrow-right" size={12} color="#ffffff" />
           </View>
         </TouchableOpacity>
-      ) : onSwitchToAdmin ? (
+      )}
+      {onSwitchToAdmin && (
         <TouchableOpacity
           style={[
             styles.leaderSwitchBanner,
             {
-              backgroundColor: isDark ? '#1e293b' : (isITUser ? '#ecfeff' : '#eff6ff'),
-              borderBottomColor: isDark ? '#334155' : (isITUser ? '#a5f3fc' : '#bfdbfe'),
+              backgroundColor: isDark ? '#1e293b' : (isHRUser ? '#fdf2f8' : isITUser ? '#ecfeff' : '#eff6ff'),
+              borderBottomColor: isDark ? '#334155' : (isHRUser ? '#fbcfe8' : isITUser ? '#a5f3fc' : '#bfdbfe'),
             },
           ]}
           onPress={onSwitchToAdmin}
           activeOpacity={0.8}
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
-            <Text style={{ fontSize: 16 }}>{isITUser ? '💻' : isDnsUser ? '🌐' : '🛡️'}</Text>
+            <Text style={{ fontSize: 16 }}>{isHRUser ? '💼' : isITUser ? '💻' : isDnsUser ? '🌐' : '🛡️'}</Text>
             <View style={{ flex: 1 }}>
-              <Text style={{ fontSize: 13, fontWeight: '700', color: isDark ? '#93c5fd' : (isITUser ? '#0e7490' : '#1d4ed8') }}>
-                {isITUser ? 'IT Support Mode' : isDnsUser ? 'DNS Manager Mode' : 'Admin Console Mode'}
+              <Text style={{ fontSize: 13, fontWeight: '700', color: isDark ? (isHRUser ? '#f472b6' : '#93c5fd') : (isHRUser ? '#be185d' : isITUser ? '#0e7490' : '#1d4ed8') }}>
+                {isHRUser ? 'HR Portal Mode' : isITUser ? 'IT Support Mode' : isDnsUser ? 'DNS Manager Mode' : 'Admin Console Mode'}
               </Text>
               <Text style={{ fontSize: 11, color: isDark ? '#94a3b8' : '#64748b' }} numberOfLines={1}>
                 You are currently viewing your Employee Portal
               </Text>
             </View>
           </View>
-          <View style={[styles.leaderSwitchBtnPill, isITUser && { backgroundColor: '#0891b2' }]}>
+          <View style={[styles.leaderSwitchBtnPill, isHRUser && { backgroundColor: '#db2777' }, isITUser && { backgroundColor: '#0891b2' }]}>
             <Text style={styles.leaderSwitchBtnPillText}>
-              {isITUser ? 'IT Portal' : isDnsUser ? 'DNS Portal' : 'Admin Console'}
+              {isHRUser ? 'HR Portal' : isITUser ? 'IT Portal' : isDnsUser ? 'DNS Portal' : 'Admin Console'}
             </Text>
             <AppIcon name="arrow-right" size={12} color="#ffffff" />
           </View>
         </TouchableOpacity>
-      ) : null}
+      )}
 
       {/* Content wrapper */}
       <View style={styles.content}>{renderContent()}</View>
@@ -1815,6 +1829,17 @@ export default function EmployeeDashboard({ user, onLogout, onSwitchToLeader, on
               >
                 <AppIcon name="alert" size={18} color="#2563eb" style={{ marginRight: 12 }} />
                 <Text style={[styles.drawerItemLabel, { color: themeColors.drawerItemText }]}>File Complaint Ticket</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.drawerItem,
+                  activeTab === 'grievance' && [styles.drawerItemActive, { backgroundColor: themeColors.drawerItemActive, borderColor: themeColors.drawerItemActiveBorder }]
+                ]}
+                onPress={() => { setActiveTab('grievance'); setIsDrawerOpen(false); }}
+              >
+                <AppIcon name="shield" size={18} color="#e11d48" style={{ marginRight: 12 }} />
+                <Text style={[styles.drawerItemLabel, { color: themeColors.drawerItemText }]}>Workplace Grievance</Text>
               </TouchableOpacity>
 
               <TouchableOpacity

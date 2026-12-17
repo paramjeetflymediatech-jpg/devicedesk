@@ -1086,7 +1086,35 @@ export default function LeaderDashboard({ user, onLogout, onNavigateBack, onSwit
             </View>
           </View>
 
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            {onSwitchToEmployee && (
+              <TouchableOpacity
+                style={styles.employeeSwitchPill}
+                onPress={onSwitchToEmployee}
+                activeOpacity={0.8}
+              >
+                <Text style={{ fontSize: 12 }}>👤</Text>
+                <Text style={styles.employeeSwitchPillText}>Employee</Text>
+              </TouchableOpacity>
+            )}
+            {!onSwitchToEmployee && onSwitchToAdmin && (
+              <TouchableOpacity
+                style={styles.employeeSwitchPill}
+                onPress={onSwitchToAdmin}
+                activeOpacity={0.8}
+              >
+                <Text style={{ fontSize: 12 }}>🛡️</Text>
+                <Text style={styles.employeeSwitchPillText}>Admin</Text>
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity
+              style={styles.iconCircleBtn}
+              onPress={toggleTheme}
+              activeOpacity={0.7}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            >
+              <AppIcon name={isDark ? 'sun' : 'moon'} size={16} color={isDark ? '#f59e0b' : '#64748b'} />
+            </TouchableOpacity>
             {onLogout && (
               <TouchableOpacity
                 style={styles.logoutBtn}
@@ -1140,6 +1168,37 @@ export default function LeaderDashboard({ user, onLogout, onNavigateBack, onSwit
             </View>
             <View style={styles.leaderSwitchBtnPill}>
               <Text style={styles.leaderSwitchBtnPillText}>Employee Mode</Text>
+              <AppIcon name="arrow-right" size={12} color="#ffffff" />
+            </View>
+          </TouchableOpacity>
+        )}
+
+        {/* Switch to Admin / IT Portal Banner */}
+        {onSwitchToAdmin && (
+          <TouchableOpacity
+            style={[
+              styles.leaderSwitchBanner,
+              {
+                backgroundColor: isDark ? '#1e293b' : '#ecfeff',
+                borderBottomColor: isDark ? '#334155' : '#a5f3fc',
+              },
+            ]}
+            onPress={onSwitchToAdmin}
+            activeOpacity={0.8}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+              <Text style={{ fontSize: 16 }}>{onSwitchToEmployee ? '💻' : '🛡️'}</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: 13, fontWeight: '700', color: isDark ? '#22d3ee' : '#0891b2' }}>
+                  {onSwitchToEmployee ? 'IT Support Portal' : 'Admin Console'}
+                </Text>
+                <Text style={{ fontSize: 11, color: isDark ? '#94a3b8' : '#64748b' }} numberOfLines={1}>
+                  {onSwitchToEmployee ? 'Manage IT fleet, tickets & infrastructure' : 'Return to full Organization & HR Control Panel'}
+                </Text>
+              </View>
+            </View>
+            <View style={[styles.leaderSwitchBtnPill, { backgroundColor: '#0891b2' }]}>
+              <Text style={styles.leaderSwitchBtnPillText}>{onSwitchToEmployee ? 'IT Portal' : 'Admin Mode'}</Text>
               <AppIcon name="arrow-right" size={12} color="#ffffff" />
             </View>
           </TouchableOpacity>
@@ -3474,7 +3533,7 @@ export default function LeaderDashboard({ user, onLogout, onNavigateBack, onSwit
                     activeOpacity={0.8}
                   >
                     <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                      <Text style={{ fontSize: 16, marginRight: 8 }}>💻</Text>
+                      <Text style={{ fontSize: 16, marginRight: 8 }}>{onSwitchToEmployee ? '💻' : '🛡️'}</Text>
                       <Text
                         style={{
                           fontSize: 14,
@@ -3482,7 +3541,7 @@ export default function LeaderDashboard({ user, onLogout, onNavigateBack, onSwit
                           color: isDark ? '#22d3ee' : '#0891b2',
                         }}
                       >
-                        IT Support Portal
+                        {onSwitchToEmployee ? 'IT Support Portal' : 'Admin Console'}
                       </Text>
                     </View>
                     <AppIcon

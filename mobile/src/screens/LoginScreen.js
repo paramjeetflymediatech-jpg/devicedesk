@@ -311,7 +311,10 @@ export default function LoginScreen({ onLoginSuccess, onNavigateToForgot }) {
         name: employee.name,
         email: employee.email,
         role: isEmployeeAdmin ? 'admin' : 'employee',
+        dbRole: employee.role,
         department: employee.department,
+        ticketLimit: employee.ticketLimit,
+        status: employee.status || 'Active',
       };
 
       sweetAlert({
