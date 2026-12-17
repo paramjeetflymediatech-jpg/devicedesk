@@ -85,6 +85,23 @@ async function autoClosePreviousOpenSessions(pool, employeeId, todayStr, isPast9
         }).catch((mailErr) => console.warn('[API /attendance/status] Missed punch-out Absent email error:', mailErr));
       }
     }
+
+    await pool.query(
+      `UPDATE biometric_door_sessions
+       SET out_time = CONCAT(attendance_date, ' 21:00:00'),
+           duration_minutes = 0,
+           status = 'AUTO_CLOSED'
+       WHERE employee_id = ? AND status = 'INSIDE' AND out_time IS NULL AND attendance_date ${comparator} ?`,
+      [employeeId, todayStr]
+    );
+    await pool.query(
+      `UPDATE biometric_lab_attendance
+       SET out_time = CONCAT(attendance_date, ' 21:00:00'),
+           duration_minutes = 0,
+           status = 'OUT_OF_LAB'
+       WHERE employee_id = ? AND status = 'IN_LAB' AND out_time IS NULL AND attendance_date ${comparator} ?`,
+      [employeeId, todayStr]
+    );
   } catch (err) {
     console.error('Error auto-closing previous open sessions:', err);
   }

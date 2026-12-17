@@ -89,10 +89,18 @@ export async function GET(request) {
         e.department,
         COALESCE(fm.fingerprint_slot, r.fingerprint_slot) as fingerprint_slot,
         COUNT(CASE WHEN r.punch_type = 'PUNCH_IN' THEN 1 END) as total_punch_in,
-        COUNT(CASE WHEN r.punch_type = 'PUNCH_OUT' THEN 1 END) as total_punch_out,
-        SUM(COALESCE(r.duration_minutes, 0)) as total_inside_minutes,
+        COUNT(CASE WHEN r.punch_type = 'PUNCH_OUT' AND (ds.attendance_date IS NULL OR ds.attendance_date = r.attendance_date) THEN 1 END) as total_punch_out,
+        COALESCE((
+          SELECT SUM(COALESCE(s.duration_minutes, 0))
+          FROM biometric_door_sessions s
+          WHERE CONVERT(s.employee_id USING utf8mb4) COLLATE utf8mb4_general_ci = CONVERT(e.id USING utf8mb4) COLLATE utf8mb4_general_ci
+            AND s.attendance_date = r.attendance_date
+            AND s.status = 'COMPLETED'
+            AND s.out_time IS NOT NULL
+            AND LEFT(s.out_time, 10) = s.attendance_date
+        ), 0) as total_inside_minutes,
         MIN(CASE WHEN r.punch_type = 'PUNCH_IN' THEN r.punch_time END) as first_punch_in,
-        MAX(r.punch_time) as last_punch_time,
+        MAX(CASE WHEN r.punch_type != 'PUNCH_OUT' OR ds.attendance_date IS NULL OR ds.attendance_date = r.attendance_date THEN r.punch_time END) as last_punch_time,
         (
           SELECT punch_type FROM biometric_room_attendance sub 
           WHERE CONVERT(sub.employee_id USING utf8mb4) COLLATE utf8mb4_general_ci = CONVERT(e.id USING utf8mb4) COLLATE utf8mb4_general_ci 
@@ -103,6 +111,7 @@ export async function GET(request) {
           WHEN r.attendance_date = ? AND EXISTS(
             SELECT 1 FROM biometric_door_sessions s 
             WHERE CONVERT(s.employee_id USING utf8mb4) COLLATE utf8mb4_general_ci = CONVERT(e.id USING utf8mb4) COLLATE utf8mb4_general_ci 
+              AND s.attendance_date = ?
               AND s.status = 'INSIDE' AND s.out_time IS NULL
           ) THEN 'INSIDE'
           ELSE 'OUTSIDE'
@@ -110,11 +119,12 @@ export async function GET(request) {
       FROM biometric_room_attendance r
       JOIN employees e ON CONVERT(r.employee_id USING utf8mb4) COLLATE utf8mb4_general_ci = CONVERT(e.id USING utf8mb4) COLLATE utf8mb4_general_ci
       LEFT JOIN fingerprint_mappings fm ON CONVERT(fm.employee_id USING utf8mb4) COLLATE utf8mb4_general_ci = CONVERT(e.id USING utf8mb4) COLLATE utf8mb4_general_ci
+      LEFT JOIN biometric_door_sessions ds ON CONVERT(r.session_id USING utf8mb4) COLLATE utf8mb4_general_ci = CONVERT(ds.session_id USING utf8mb4) COLLATE utf8mb4_general_ci
       WHERE 1=1 ${rWhere}
       GROUP BY r.attendance_date, e.id, e.name, e.department, COALESCE(fm.fingerprint_slot, r.fingerprint_slot)
       ORDER BY r.attendance_date DESC, last_punch_time DESC
       LIMIT 500
-    `, [todayStr, ...dateParams]);
+    `, [todayStr, todayStr, ...dateParams]);
 
     // 2. Fetch Sessions
     const [sessions] = await pool.execute(`
@@ -125,14 +135,14 @@ export async function GET(request) {
       ORDER BY s.in_time DESC LIMIT 500
     `, sessionParams);
 
-    // 3. Currently Inside Room
+    // 3. Currently Inside Room (strictly today)
     const [currently_inside] = await pool.execute(`
       SELECT s.*, e.name as employee_name, e.department
       FROM biometric_door_sessions s
       JOIN employees e ON CONVERT(s.employee_id USING utf8mb4) COLLATE utf8mb4_general_ci = CONVERT(e.id USING utf8mb4) COLLATE utf8mb4_general_ci
-      WHERE s.status = 'INSIDE' AND s.out_time IS NULL
+      WHERE s.status = 'INSIDE' AND s.out_time IS NULL AND s.attendance_date = ?
       ORDER BY s.in_time DESC
-    `);
+    `, [todayStr]);
 
     return NextResponse.json({
       success: true,

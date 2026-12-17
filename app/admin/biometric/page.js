@@ -1498,7 +1498,14 @@ export default function AdminBiometricTerminalPage() {
                 </div>
               ) : (
                 <div className="space-y-2.5">
-                  {selectedEmpSessions.map((sess, idx) => (
+                  {selectedEmpSessions.map((sess, idx) => {
+                    const isCrossDay = Boolean(
+                      sess.out_time &&
+                      sess.attendance_date &&
+                      String(sess.out_time).slice(0, 10) !== String(sess.attendance_date).slice(0, 10)
+                    );
+                    const isMissedOut = sess.status === 'AUTO_CLOSED' || isCrossDay;
+                    return (
                     <div key={sess.id || idx} className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 text-xs">
                       <div>
                         <div className="font-bold text-slate-900 dark:text-white flex items-center gap-2">
@@ -1508,7 +1515,9 @@ export default function AdminBiometricTerminalPage() {
                           <span>Entered: {formatIstTime(sess.in_time)}</span>
                         </div>
                         <div className="text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-1.5">
-                          {sess.out_time ? (
+                          {isMissedOut ? (
+                            <span className="text-amber-600 font-semibold">Missed Punch-Out (Auto Closed)</span>
+                          ) : sess.out_time ? (
                             <span>Exited: {formatIstTime(sess.out_time)}</span>
                           ) : (
                             <span className="text-emerald-600 font-semibold animate-pulse">● Currently Inside Room</span>
@@ -1517,12 +1526,13 @@ export default function AdminBiometricTerminalPage() {
                       </div>
 
                       <div className="text-right">
-                        <span className="px-2.5 py-1 rounded-full font-bold text-xs bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200">
-                          {sess.duration_minutes ? `${sess.duration_minutes} mins` : 'Active'}
+                        <span className={`px-2.5 py-1 rounded-full font-bold text-xs ${isMissedOut ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300' : 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200'}`}>
+                          {isMissedOut ? 'Missed Out' : (sess.duration_minutes ? `${sess.duration_minutes} mins` : 'Active')}
                         </span>
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

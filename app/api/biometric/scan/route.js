@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { getPool } from '../../db/db.js';
 import { authenticateBiometricDevice, getOrCreateTelemetry } from '../telemetry.js';
 import { getIstTimeInfo, parseIstMs, getMinutesBetween, formatDurationMinutes } from '../../utils/istDate.js';
-import { resolvePunchInStatus, resolvePunchOutStatus } from '../../utils/attendanceStatusHelper.js';
+import { resolvePunchInStatus, resolvePunchOutStatus, notifyMissedPunchOutAbsent } from '../../utils/attendanceStatusHelper.js';
 
 function firstNameOf(fullName) {
   return (fullName || 'Employee').trim().split(/\s+/)[0].slice(0, 14);
@@ -167,33 +167,124 @@ export async function POST(request) {
     }
   }
 
-  // 6. Determine whether PUNCH IN or PUNCH OUT
+  // 6. Auto-close any orphaned open biometric / attendance sessions from previous days (date < dateStr)
+  try {
+    await pool.execute(`
+      UPDATE biometric_door_sessions
+      SET out_time = CONCAT(attendance_date, ' 21:00:00'),
+          duration_minutes = 0,
+          status = 'AUTO_CLOSED'
+      WHERE employee_id = ? AND status = 'INSIDE' AND out_time IS NULL AND attendance_date < ?
+    `, [employeeId, dateStr]);
+
+    await pool.execute(`
+      UPDATE biometric_lab_attendance
+      SET out_time = CONCAT(attendance_date, ' 21:00:00'),
+          duration_minutes = 0,
+          status = 'OUT_OF_LAB'
+      WHERE employee_id = ? AND status = 'IN_LAB' AND out_time IS NULL AND attendance_date < ?
+    `, [employeeId, dateStr]);
+
+    const [staleOpenAtt] = await pool.execute(`
+      SELECT * FROM attendance_records
+      WHERE employeeId = ? AND punchOutTime IS NULL AND date < ?
+      ORDER BY punchInTime ASC
+    `, [employeeId, dateStr]);
+
+    for (const staleRec of staleOpenAtt) {
+      const autoOutIso = `${staleRec.date}T21:00:00+05:30`;
+      if (!staleRec.punchInTime || staleRec.punchInTime.trim() === '' || staleRec.status === 'Absent' || staleRec.status === 'On Leave') {
+        await pool.execute(
+          `UPDATE attendance_records SET punchOutTime = ?, totalWorkMinutes = 0, totalBreakMinutes = 0, netWorkMinutes = 0, breakStatus = 'Completed' WHERE id = ?`,
+          [autoOutIso, staleRec.id]
+        );
+        continue;
+      }
+
+      await pool.execute(
+        `UPDATE attendance_breaks SET endTime = ? WHERE attendanceId = ? AND endTime IS NULL`,
+        [autoOutIso, staleRec.id]
+      );
+      const [brkRows] = await pool.execute(
+        `SELECT startTime, endTime FROM attendance_breaks WHERE attendanceId = ?`,
+        [staleRec.id]
+      );
+      let staleBreakMins = 0;
+      for (const b of brkRows) {
+        if (b.startTime && b.endTime) {
+          staleBreakMins += getMinutesBetween(b.startTime, b.endTime);
+        }
+      }
+      const staleWorkMins = getMinutesBetween(staleRec.punchInTime, autoOutIso);
+      const staleNetMins = Math.max(0, staleWorkMins - staleBreakMins);
+      let staleStatus = staleRec.status;
+      if (staleStatus === 'Present' || staleStatus === 'Late' || !staleStatus) {
+        staleStatus = 'Absent';
+      }
+      const [updRes] = await pool.execute(
+        `UPDATE attendance_records SET
+          punchOutTime = ?,
+          totalWorkMinutes = ?,
+          totalBreakMinutes = ?,
+          netWorkMinutes = ?,
+          status = ?,
+          breakStatus = 'Completed',
+          remarks = COALESCE(CONCAT(remarks, ' | Missed Punch-Out by 09:00 PM (Marked Absent)'), 'Missed Punch-Out by 09:00 PM (Marked Absent)')
+         WHERE id = ? AND punchOutTime IS NULL`,
+        [autoOutIso, staleWorkMins, staleBreakMins, staleNetMins, staleStatus, staleRec.id]
+      );
+      if (updRes?.affectedRows > 0 && staleStatus === 'Absent') {
+        notifyMissedPunchOutAbsent({
+          pool,
+          employeeId: staleRec.employeeId,
+          employeeName: staleRec.employeeName,
+          dateStr: staleRec.date,
+          punchInTime: staleRec.punchInTime,
+          punchOutTime: autoOutIso,
+          netWorkMinutes: staleNetMins,
+          totalBreakMinutes: staleBreakMins
+        }).catch((mailErr) => console.warn('[BIOMETRIC SCAN] Missed punch-out Absent email error:', mailErr));
+      }
+    }
+  } catch (autoCloseErr) {
+    console.warn('[BIOMETRIC SCAN] Previous-day auto-close warning:', autoCloseErr.message);
+  }
+
+  // 7. Determine whether PUNCH IN or PUNCH OUT (strictly scoped to today: dateStr)
   const deviceInfo = `ESP32 (${device.device_id}) - Slot #${slot}`;
 
-  // Check 1: What was the employee's last biometric action?
+  // Check 1: What was the employee's last biometric action TODAY?
   const [lastScanRows] = await pool.execute(`
     SELECT action FROM biometric_scan_logs
-    WHERE employee_id = ? AND action IN ('PUNCH_IN', 'PUNCH_OUT')
+    WHERE employee_id = ? AND action IN ('PUNCH_IN', 'PUNCH_OUT') AND LEFT(created_at, 10) = ?
     ORDER BY id DESC LIMIT 1
-  `, [employeeId]);
+  `, [employeeId, dateStr]);
   const lastBiometricAction = lastScanRows.length > 0 ? lastScanRows[0].action : null;
 
-  // Check 2: Active unclosed biometric lab session
+  // Check 2: Active unclosed door / lab session TODAY
+  const [openDoorTodayRows] = await pool.execute(`
+    SELECT * FROM biometric_door_sessions
+    WHERE employee_id = ? AND attendance_date = ? AND status = 'INSIDE' AND out_time IS NULL
+    ORDER BY in_time DESC LIMIT 1
+  `, [employeeId, dateStr]);
+  const openDoorToday = openDoorTodayRows.length > 0 ? openDoorTodayRows[0] : null;
+
   const [openLabRows] = await pool.execute(`
     SELECT * FROM biometric_lab_attendance
-    WHERE employee_id = ? AND status = 'IN_LAB' AND out_time IS NULL
+    WHERE employee_id = ? AND attendance_date = ? AND status = 'IN_LAB' AND out_time IS NULL
     ORDER BY in_time DESC LIMIT 1
-  `, [employeeId]);
+  `, [employeeId, dateStr]);
   const openLabSession = openLabRows.length > 0 ? openLabRows[0] : null;
 
-  // Check 3: Active open attendance record in attendance_records
+  // Check 3: Active open attendance record in attendance_records TODAY
   const [openAttendanceRows] = await pool.execute(`
     SELECT * FROM attendance_records
     WHERE employeeId = ? 
+      AND date = ?
       AND punchInTime IS NOT NULL 
       AND (punchOutTime IS NULL OR TRIM(punchOutTime) = '')
     ORDER BY punchInTime DESC LIMIT 1
-  `, [employeeId]);
+  `, [employeeId, dateStr]);
   const openAttendanceRecord = openAttendanceRows.length > 0 ? openAttendanceRows[0] : null;
 
   // Check 4: Any attendance record for today (even if previously punched out)
@@ -204,12 +295,8 @@ export async function POST(request) {
   `, [employeeId, dateStr]);
   const todayRecord = todayAttendanceRows.length > 0 ? todayAttendanceRows[0] : null;
 
-  // Smart Toggle Determination:
-  // An employee is currently punched in if:
-  // - Their last biometric scan was PUNCH_IN, OR
-  // - They have an open lab session, OR
-  // - They have an open attendance record without punchOutTime
-  const isPunchedIn = (lastBiometricAction === 'PUNCH_IN') || Boolean(openLabSession) || Boolean(openAttendanceRecord);
+  // Smart Toggle Determination (strictly for today):
+  const isPunchedIn = (lastBiometricAction === 'PUNCH_IN') || Boolean(openDoorToday) || Boolean(openLabSession) || Boolean(openAttendanceRecord);
 
   if (!isPunchedIn) {
     // -------------------------------------------------------------
@@ -330,12 +417,12 @@ export async function POST(request) {
     // -------------------------------------------------------------
     // PUNCH OUT
     // -------------------------------------------------------------
-    // Find active open door session
+    // Find active open door session for today only
     const [openDoorRows] = await pool.execute(`
       SELECT * FROM biometric_door_sessions
-      WHERE employee_id = ? AND status = 'INSIDE' AND out_time IS NULL
+      WHERE employee_id = ? AND attendance_date = ? AND status = 'INSIDE' AND out_time IS NULL
       ORDER BY in_time DESC LIMIT 1
-    `, [employeeId]);
+    `, [employeeId, dateStr]);
     const activeDoor = openDoorRows[0] || null;
 
     // Count how many times this employee has punched OUT today
@@ -351,12 +438,12 @@ export async function POST(request) {
       : (openAttendanceRecord?.punchInTime ? parseIstMs(openAttendanceRecord.punchInTime) : punchOutMs);
     const sessionDurationMins = getMinutesBetween(sessionInMs, punchOutMs);
 
-    // Close current biometric_door_sessions record with explicit IST datetime
+    // Close current biometric_door_sessions record for today with explicit IST datetime
     await pool.execute(`
       UPDATE biometric_door_sessions
       SET out_time = ?, duration_minutes = ?, status = 'COMPLETED'
-      WHERE employee_id = ? AND status = 'INSIDE' AND out_time IS NULL
-    `, [mysqlIstDateTime, sessionDurationMins, employeeId]);
+      WHERE employee_id = ? AND attendance_date = ? AND status = 'INSIDE' AND out_time IS NULL
+    `, [mysqlIstDateTime, sessionDurationMins, employeeId, dateStr]);
 
     // Insert into biometric_room_attendance log with explicit IST datetime
     await pool.execute(`

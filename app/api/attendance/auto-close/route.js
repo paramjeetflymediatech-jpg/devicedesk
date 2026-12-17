@@ -112,6 +112,24 @@ export async function POST(req) {
         closedCount++;
       }
 
+      // Close any open biometric room/lab sessions so nobody remains INSIDE overnight
+      await connection.execute(
+        `UPDATE biometric_door_sessions
+         SET out_time = CONCAT(attendance_date, ' 21:00:00'),
+             duration_minutes = 0,
+             status = 'AUTO_CLOSED'
+         WHERE status = 'INSIDE' AND out_time IS NULL AND attendance_date <= ?`,
+        [todayStr]
+      );
+      await connection.execute(
+        `UPDATE biometric_lab_attendance
+         SET out_time = CONCAT(attendance_date, ' 21:00:00'),
+             duration_minutes = 0,
+             status = 'OUT_OF_LAB'
+         WHERE status = 'IN_LAB' AND out_time IS NULL AND attendance_date <= ?`,
+        [todayStr]
+      );
+
       await connection.commit();
       console.log(`[API /attendance/auto-close] Successfully auto-closed ${closedCount} orphaned sessions.`);
 
