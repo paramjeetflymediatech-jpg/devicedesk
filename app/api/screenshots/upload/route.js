@@ -16,10 +16,8 @@ export async function OPTIONS() {
   });
 }
 
-let schemaInitialized = false;
-
 async function ensureScreenshotSchema(pool) {
-  if (schemaInitialized) return;
+  if (global.__screenshotSchemaReady) return;
   try {
     await pool.query(`
       CREATE TABLE IF NOT EXISTS screenshots (
@@ -70,7 +68,7 @@ async function ensureScreenshotSchema(pool) {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
     `);
 
-    schemaInitialized = true;
+    global.__screenshotSchemaReady = true;
   } catch (e) {
     console.warn('Schema init notice:', e.message);
   }
@@ -235,23 +233,28 @@ export async function POST(req) {
       console.warn('agent_registrations upsert notice:', regErr.message);
     }
 
-    // 6. Automated 180-Day Cleanup Maintenance
-    try {
-      const [oldRows] = await pool.query(
-        `SELECT imageUrl FROM screenshots WHERE capturedAt < NOW() - INTERVAL 180 DAY`
-      );
-      if (oldRows && oldRows.length > 0) {
-        for (const row of oldRows) {
-          if (row.imageUrl) {
-            try { await deleteFile(row.imageUrl); } catch (e) { /* ignore */ }
-          }
-        }
-        await pool.query(
-          `DELETE FROM screenshots WHERE capturedAt < NOW() - INTERVAL 180 DAY`
+    // 6. Automated 180-Day Cleanup Maintenance (throttled to run at most once every 6 hours)
+    const nowMs = Date.now();
+    const sixHoursMs = 6 * 60 * 60 * 1000;
+    if (!global.__lastScreenshotCleanupMs || (nowMs - global.__lastScreenshotCleanupMs) > sixHoursMs) {
+      global.__lastScreenshotCleanupMs = nowMs;
+      try {
+        const [oldRows] = await pool.query(
+          `SELECT imageUrl FROM screenshots WHERE capturedAt < NOW() - INTERVAL 180 DAY LIMIT 200`
         );
+        if (oldRows && oldRows.length > 0) {
+          for (const row of oldRows) {
+            if (row.imageUrl) {
+              try { await deleteFile(row.imageUrl); } catch (e) { /* ignore */ }
+            }
+          }
+          await pool.query(
+            `DELETE FROM screenshots WHERE capturedAt < NOW() - INTERVAL 180 DAY`
+          );
+        }
+      } catch (cleanErr) {
+        console.warn('180-day cleanup notice:', cleanErr.message);
       }
-    } catch (cleanErr) {
-      console.warn('180-day cleanup notice:', cleanErr.message);
     }
 
     return NextResponse.json({
@@ -266,6 +269,14 @@ export async function POST(req) {
     });
 
   } catch (err) {
+    const isClientAbort =
+      err?.code === 'ECONNRESET' ||
+      err?.name === 'AbortError' ||
+      /aborted/i.test(err?.message || '');
+    if (isClientAbort) {
+      console.warn('Upload screenshot aborted by client connection reset:', err?.message || err?.code);
+      return new NextResponse(null, { status: 499 });
+    }
     console.error('Upload screenshot error:', err);
     return NextResponse.json({ success: false, error: err.message }, { status: 500 });
   }

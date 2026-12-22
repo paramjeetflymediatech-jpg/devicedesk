@@ -43,15 +43,43 @@ export function getPool() {
       dateStrings: true,
       waitForConnections: true,
       connectionLimit: 10,
-      queueLimit: 0
+      maxIdle: 10,
+      idleTimeout: 60000,
+      queueLimit: 0,
+      connectTimeout: 20000,
+      enableKeepAlive: true,
+      keepAliveInitialDelay: 10000,
     });
   }
   return global.mysqlPool;
 }
 
-let initPromise = null;
+const DB_SCHEMA_VERSION = 'v2026_12_22_1';
+
+function isTransientNetworkError(err) {
+  const code = err?.code || '';
+  return (
+    code === 'ER_NET_READ_INTERRUPTED' ||
+    code === 'ER_NET_WRITE_INTERRUPTED' ||
+    code === 'PROTOCOL_CONNECTION_LOST' ||
+    code === 'PROTOCOL_ENQUEUE_AFTER_FATAL_ERROR' ||
+    code === 'ECONNRESET' ||
+    code === 'ETIMEDOUT' ||
+    code === 'EPIPE'
+  );
+}
 
 async function initializeDatabase(db) {
+  // Fast-path: if schema version is already applied in db_meta, skip redundant 200+ DDL locks
+  try {
+    const [verRows] = await db.execute("SELECT meta_value FROM db_meta WHERE meta_key = 'schema_version' LIMIT 1");
+    if (verRows?.[0]?.meta_value === DB_SCHEMA_VERSION) {
+      return;
+    }
+  } catch (e) {
+    // Table may not exist yet on first run — proceed with full initialization
+  }
+
   // Create tables if they don't exist
   await db.execute(`
     CREATE TABLE IF NOT EXISTS employees (
@@ -1416,18 +1444,51 @@ async function initializeDatabase(db) {
     // Mark as seeded so it never auto-seeds again
     await db.execute("INSERT INTO db_meta (meta_key, meta_value) VALUES ('seeded', 'true') ON DUPLICATE KEY UPDATE meta_value='true'");
   }
+
+  try {
+    await db.execute(
+      "INSERT INTO db_meta (meta_key, meta_value) VALUES ('schema_version', ?) ON DUPLICATE KEY UPDATE meta_value=VALUES(meta_value)",
+      [DB_SCHEMA_VERSION]
+    );
+  } catch (e) {}
+}
+
+async function initWithRetry(maxAttempts = 3) {
+  let lastErr;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const db = getPool();
+    try {
+      await initializeDatabase(db);
+      global.__dbInitDone = true;
+      return db;
+    } catch (err) {
+      lastErr = err;
+      if (isTransientNetworkError(err) && attempt < maxAttempts) {
+        console.warn(`[DB Init] Transient socket error (${err.code || err.message}), retrying (${attempt}/${maxAttempts})...`);
+        try {
+          await global.mysqlPool?.end?.();
+        } catch (e) {}
+        global.mysqlPool = null;
+        await new Promise((r) => setTimeout(r, attempt * 500));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
 }
 
 export async function getDbConnection() {
-  const db = getPool();
-  if (!initPromise) {
-    initPromise = initializeDatabase(db).catch(err => {
+  if (global.__dbInitDone && global.mysqlPool) {
+    return global.mysqlPool;
+  }
+  if (!global.__dbInitPromise) {
+    global.__dbInitPromise = initWithRetry().catch(err => {
       console.error('Database initialization failed:', err);
-      initPromise = null;
+      global.__dbInitPromise = null;
       throw err;
     });
   }
-  await initPromise;
-  return db;
+  return await global.__dbInitPromise;
 }
 
