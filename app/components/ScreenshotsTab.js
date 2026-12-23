@@ -167,7 +167,7 @@ export default function ScreenshotsTab({ user, isTL = false, tlId = null, initia
   const isHRUser = !isAdminUser && (dbRoleStr === 'hr' || dbRoleStr === 'Management' || dbRoleStr.includes('hr') || deptStr.includes('hr'));
   const isTLUser = isTL || (!isAdminUser && !isHRUser && (dbRoleStr === 'team leader' || dbRoleStr === 'team lead' || dbRoleStr === 'tl' || dbRoleStr === 'leader'));
   const effectiveTlId = tlId || (isTLUser ? user?.id : (isAdminUser && adminSelectedTL !== 'all' ? adminSelectedTL : null));
-  const canDeleteScreenshots = isAdminUser;
+  const canDeleteScreenshots = isAdminUser && !isTLUser && !isTL && !tlId;
 
   // Load team leaders for Admin filter and configuration
   useEffect(() => {

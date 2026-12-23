@@ -1,6 +1,19 @@
 import { NextResponse } from 'next/server';
 import { getDbConnection } from '../../db/db';
-import { deleteFile } from '../../utils/storageManager.js';
+import { checkAuth, deleteFile } from '../../utils/storageManager.js';
+import { isSuperAdminUser } from '../../../utils/authTokens.js';
+
+async function verifyDeletePermission(req) {
+  const authUser = await checkAuth(req);
+  if (!authUser) {
+    return { allowed: false, status: 401, error: 'Authentication required to delete screenshots' };
+  }
+  const normalizedUser = { ...authUser, dbRole: authUser.dbRole || authUser.role };
+  if (!isSuperAdminUser(normalizedUser)) {
+    return { allowed: false, status: 403, error: 'Unauthorized: Team Leaders and standard users cannot delete screenshots' };
+  }
+  return { allowed: true, user: normalizedUser };
+}
 
 async function processDeletion({ id, employeeId, deleteAll }) {
   if (!id && !employeeId && !deleteAll) {
@@ -56,6 +69,11 @@ async function processDeletion({ id, employeeId, deleteAll }) {
 
 export async function DELETE(req) {
   try {
+    const perm = await verifyDeletePermission(req);
+    if (!perm.allowed) {
+      return NextResponse.json({ success: false, error: perm.error }, { status: perm.status });
+    }
+
     const { searchParams } = new URL(req.url);
     const id = searchParams.get('id');
     const employeeId = searchParams.get('employeeId');
@@ -70,6 +88,11 @@ export async function DELETE(req) {
 
 export async function POST(req) {
   try {
+    const perm = await verifyDeletePermission(req);
+    if (!perm.allowed) {
+      return NextResponse.json({ success: false, error: perm.error }, { status: perm.status });
+    }
+
     let body = {};
     try {
       body = await req.json();

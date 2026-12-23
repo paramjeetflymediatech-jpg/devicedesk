@@ -1429,10 +1429,11 @@ export async function fetchScreenshotsListApi(params = {}) {
 export async function deleteScreenshotApi(id) {
   const url = `${currentApiUrl}/api/screenshots/delete`;
   try {
+    const authHeaders = await getAuthHeaders();
     const response = await fetch(url, {
       method: 'POST',
       headers: {
-        'Accept': 'application/json',
+        ...authHeaders,
         'Content-Type': 'application/json'
       },
       body: JSON.stringify({ id })
@@ -1447,10 +1448,11 @@ export async function deleteScreenshotApi(id) {
 export async function deleteAllScreenshotsApi(employeeId = null, deleteAll = false) {
   const url = `${currentApiUrl}/api/screenshots/delete`;
   try {
+    const authHeaders = await getAuthHeaders();
     const response = await fetch(url, {
       method: 'POST',
       headers: {
-        'Accept': 'application/json',
+        ...authHeaders,
         'Content-Type': 'application/json'
       },
       body: JSON.stringify({ employeeId, deleteAll })

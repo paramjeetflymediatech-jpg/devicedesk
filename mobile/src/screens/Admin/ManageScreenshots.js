@@ -46,7 +46,17 @@ export default function ManageScreenshots({ user, onBack, tlId = null }) {
   const [refreshing, setRefreshing] = useState(false);
 
   const dbRoleStr = `${user?.dbRole || user?.role || ''}`.toLowerCase().trim();
-  const isTLUser = Boolean(tlId || dbRoleStr === 'tl' || dbRoleStr === 'team leader' || dbRoleStr === 'team lead' || dbRoleStr === 'leader');
+  const isTLUser = Boolean(tlId || dbRoleStr === 'tl' || dbRoleStr === 'team leader' || dbRoleStr === 'team lead' || dbRoleStr === 'team_lead' || dbRoleStr === 'leader');
+  const isAdminUser =
+    !isTLUser &&
+    (dbRoleStr === 'admin' ||
+      dbRoleStr === 'superadmin' ||
+      dbRoleStr === 'super admin' ||
+      dbRoleStr === 'management' ||
+      user?.email === 'admin@yopmail.com' ||
+      user?.email === 'pravi@yopmail.com' ||
+      user?.email === 'admin@devicedesk.com');
+  const canDeleteScreenshots = isAdminUser && !isTLUser;
   const effectiveTlId = tlId || (isTLUser ? user?.id : null);
 
   // Filters
@@ -197,8 +207,9 @@ export default function ManageScreenshots({ user, onBack, tlId = null }) {
     return Object.values(groups);
   }, [filteredScreenshots]);
 
-  // Delete Single Screenshot
+  // Delete Single Screenshot (Admins only — disabled for Team Leaders)
   const handleDeleteScreenshot = (item) => {
+    if (!canDeleteScreenshots) return;
     sweetAlert({
       title: 'Delete Screenshot?',
       text: `Are you sure you want to permanently delete this capture taken at ${new Date(item.capturedAt).toLocaleTimeString()}?`,
@@ -233,8 +244,9 @@ export default function ManageScreenshots({ user, onBack, tlId = null }) {
     });
   };
 
-  // Delete All Screenshots for Employee
+  // Delete All Screenshots for Employee (Admins only — disabled for Team Leaders)
   const handleDeleteEmployeeCaptures = (empId, empName) => {
+    if (!canDeleteScreenshots) return;
     sweetAlert({
       title: 'Delete All Captures?',
       text: `Permanently delete all stored desktop screenshots for ${empName}? This action cannot be reversed.`,
@@ -400,12 +412,14 @@ export default function ManageScreenshots({ user, onBack, tlId = null }) {
                     </View>
 
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <TouchableOpacity
-                        style={styles.deleteGroupBtn}
-                        onPress={() => handleDeleteEmployeeCaptures(group.employeeId, group.employeeName)}
-                      >
-                        <AppIcon name="trash-2" size={14} color="#ef4444" />
-                      </TouchableOpacity>
+                      {canDeleteScreenshots && (
+                        <TouchableOpacity
+                          style={styles.deleteGroupBtn}
+                          onPress={() => handleDeleteEmployeeCaptures(group.employeeId, group.employeeName)}
+                        >
+                          <AppIcon name="trash-2" size={14} color="#ef4444" />
+                        </TouchableOpacity>
+                      )}
 
                       <AppIcon
                         name={isCollapsed ? 'chevron-down' : 'chevron-up'}
@@ -603,12 +617,14 @@ export default function ManageScreenshots({ user, onBack, tlId = null }) {
                 </TouchableOpacity>
               ) : null}
 
-              <TouchableOpacity
-                style={[styles.inspectActionBtn, { backgroundColor: '#ef4444' }]}
-                onPress={() => handleDeleteScreenshot(inspectItem)}
-              >
-                <AppIcon name="trash-2" size={16} color="#ffffff" />
-              </TouchableOpacity>
+              {canDeleteScreenshots && (
+                <TouchableOpacity
+                  style={[styles.inspectActionBtn, { backgroundColor: '#ef4444' }]}
+                  onPress={() => handleDeleteScreenshot(inspectItem)}
+                >
+                  <AppIcon name="trash-2" size={16} color="#ffffff" />
+                </TouchableOpacity>
+              )}
             </View>
           </View>
         </View>
