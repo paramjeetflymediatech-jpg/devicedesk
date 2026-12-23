@@ -95,7 +95,7 @@ android {
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 35
-        versionName "1.4.5"
+        versionName "1.4.6"
         externalNativeBuild {
             cmake {
                 arguments "-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF"
